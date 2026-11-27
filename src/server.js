@@ -100,7 +100,8 @@ async function fileResponse(res, file, { download = false } = {}) {
 function safeJoin(base, urlPath) {
   const decoded = decodeURIComponent(urlPath);
   const file = path.resolve(base, `.${decoded}`);
-  if (!file.startsWith(path.resolve(base))) return null;
+  const rel = path.relative(path.resolve(base), file);
+  if (rel.startsWith('..') || path.isAbsolute(rel)) return null;
   return file;
 }
 
@@ -170,12 +171,17 @@ const server = http.createServer(async (req, res) => {
       if (rest === '/search' && req.method === 'POST') {
         const runId = createRun(projectId, Object.fromEntries(ADAPTERS.map((a) => [a.id, a.label])));
         const job = startJob('search', `Поиск шаблонов: ${project.name}`, async (log) => {
-          const result = await runSearch(project.brief, { log });
-          const saved = upsertCandidates(projectId, result.candidates);
-          const pruned = pruneCandidates(projectId, result.candidates.map((c) => `${c.source}::${c.source_key}`));
-          finishRun(runId, { status: 'done', sources: result.sources });
-          log('search', `Сохранено: добавлено ${saved.added}, обновлено ${saved.refreshed}, удалено устаревших ${pruned}, всего ${saved.total - pruned}`);
-          return { runId, ...result, saved, pruned };
+          try {
+            const result = await runSearch(project.brief, { log });
+            const saved = upsertCandidates(projectId, result.candidates);
+            const pruned = pruneCandidates(projectId, result.candidates.map((c) => `${c.source}::${c.source_key}`));
+            finishRun(runId, { status: 'done', sources: result.sources });
+            log('search', `Сохранено: добавлено ${saved.added}, обновлено ${saved.refreshed}, удалено устаревших ${pruned}, всего ${saved.total - pruned}`);
+            return { runId, ...result, saved, pruned };
+          } catch (err) {
+            finishRun(runId, { status: 'error', sources: {} });
+            throw err;
+          }
         }, { onLogEntry: (entry) => appendRunLog(runId, entry) });
         json(res, 202, { jobId: job.id, runId });
         return;

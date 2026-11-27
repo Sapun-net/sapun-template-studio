@@ -20,7 +20,8 @@ export function serveDir(dir) {
       let p = decodeURIComponent(u.pathname);
       if (p.endsWith('/')) p += 'index.html';
       const file = path.resolve(dir, `.${p}`);
-      if (!file.startsWith(path.resolve(dir))) { res.writeHead(403); res.end('forbidden'); return; }
+      const rel = path.relative(path.resolve(dir), file);
+      if (rel.startsWith('..') || path.isAbsolute(rel)) { res.writeHead(403); res.end('forbidden'); return; }
       const st = await fsp.stat(file).catch(() => null);
       if (!st || !st.isFile()) { res.writeHead(404); res.end('not found'); return; }
       res.writeHead(200, {

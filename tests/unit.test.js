@@ -11,6 +11,7 @@ const { parseBrief, scoreCandidate } = await import('../src/brief.js');
 const db = await import('../src/db.js');
 const { buildLockMarkdown } = await import('../src/lock.js');
 const { classifyLicense } = await import('../src/search/adapters/github.js');
+const { runSearch } = await import('../src/search/index.js');
 const { extractArchive } = await import('../src/archive.js');
 
 const BRIEF = 'Нужен современный сайт магазина бытовой техники в Батуми. Каталог, поиск, фильтры, карточки, корзина, русский, английский и грузинский языки.';
@@ -102,6 +103,21 @@ test('archive: отклоняет path traversal', async () => {
   const { execFileP } = await import('../src/util.js');
   await execFileP('python3', ['-c', script]);
   await assert.rejects(() => extractArchive(zip, path.join(tmp, 'out')), /небезопасный путь/);
+});
+
+test('search: ошибка одного источника не роняет остальные', async () => {
+  const brief = parseBrief(BRIEF);
+  const result = await runSearch(brief, {
+    adapters: [
+      { id: 'broken', label: 'Broken source', async search() { throw new Error('network down'); } },
+      { id: 'working', label: 'Working source', async search() { return { candidates: [{ source: 'working', source_key: 'ok-1', name: 'Free ecommerce shop', description: 'catalog cart', repo_url: 'https://example.com/repo', demo_url: 'https://example.com', license: 'MIT', license_class: 'permissive', pages: ['home', 'catalogue', 'product'], missing: [], detected: ['catalogue'], score: 60, status: 'CODE_LICENSE_VERIFIED', raw: {} }], errors: [], meta: {} }; } },
+    ],
+  });
+  assert.equal(result.sources.broken.status, 'error');
+  assert.match(result.sources.broken.errors[0], /network down/);
+  assert.equal(result.sources.working.status, 'ok');
+  assert.equal(result.candidates.length, 1);
+  assert.equal(result.candidates[0].name, 'Free ecommerce shop');
 });
 
 test('cleanup', () => {

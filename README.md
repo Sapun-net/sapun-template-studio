@@ -22,9 +22,12 @@
 - **Локальное хранение** — SQLite, проекты и решения переживают перезапуск приложения.
 
 ![Галерея шаблонов](docs/screenshots/02-templates.png)
-![Сравнение](docs/screenshots/03-compare.png)
-![Template Lock](docs/screenshots/04-lock.png)
-![Fidelity Review](docs/screenshots/05-review.png)
+![Карточка шаблона](docs/screenshots/03-detail.png)
+![Сравнение](docs/screenshots/04-compare.png)
+![Template Lock](docs/screenshots/05-lock.png)
+![Проект и handoff](docs/screenshots/06-build.png)
+![Fidelity Review](docs/screenshots/07-review.png)
+![Mobile 390](docs/screenshots/08-mobile-templates.png)
 
 ## Запуск
 

@@ -7,6 +7,7 @@ const S = {
   comparePage: {},
   detail: null,
   busy: false,
+  filters: { license: 'all', demo: 'all', source: 'all' },
 };
 
 const STATUS_LABEL = {
@@ -396,18 +397,26 @@ async function startSearch(project) {
 
 /* ---------------- Templates ---------------- */
 function renderTemplates(project) {
-  const cands = [...(project.candidates || [])].sort((a, b) => {
+  const allCands = [...(project.candidates || [])].sort((a, b) => {
     const av = shotFor(a, 'home', 1440) ? 1 : 0;
     const bv = shotFor(b, 'home', 1440) ? 1 : 0;
     return bv - av || (b.score || 0) - (a.score || 0);
   });
+  const f = S.filters;
+  const cands = allCands.filter((c) => {
+    if (f.license !== 'all' && c.license_class !== f.license) return false;
+    if (f.demo === 'yes' && !c.demo_url) return false;
+    if (f.source !== 'all' && c.source !== f.source) return false;
+    return true;
+  });
+  const sources = [...new Set(allCands.map((c) => c.source))];
   const body = `
     <div class="toolbar">
       <div class="chip-row">
-        <span class="badge">${cands.length} кандидатов</span>
-        <span class="badge ok">${cands.filter((c) => c.license_class === 'permissive').length} permissive</span>
-        <span class="badge">${cands.filter((c) => shotFor(c, 'home', 1440)).length} со снимками</span>
-        <span class="badge accent">${cands.filter((c) => c.status === 'OWNER_APPROVED').length} утверждён</span>
+        <span class="badge">${allCands.length} кандидатов</span>
+        <span class="badge ok">${allCands.filter((c) => c.license_class === 'permissive').length} permissive</span>
+        <span class="badge">${allCands.filter((c) => shotFor(c, 'home', 1440)).length} со снимками</span>
+        <span class="badge accent">${allCands.filter((c) => c.status === 'OWNER_APPROVED').length} утверждён</span>
       </div>
       <div class="chip-row">
         <button class="btn btn-ghost btn-sm" id="search-again">Искать заново</button>
@@ -415,15 +424,38 @@ function renderTemplates(project) {
         <button class="btn btn-accent btn-sm" id="compare-selected" ${S.compare.length < 2 ? 'disabled' : ''}>Сравнить ${S.compare.length || ''} →</button>
       </div>
     </div>
+    <div class="toolbar" style="margin-top:-6px">
+      <div class="chip-row">
+        <select class="input" id="filter-license" style="width:auto;padding:6px 9px;font-size:12px">
+          <option value="all">Все лицензии</option>
+          <option value="permissive" ${f.license === 'permissive' ? 'selected' : ''}>Permissive</option>
+          <option value="weak-copyleft" ${f.license === 'weak-copyleft' ? 'selected' : ''}>Weak copyleft</option>
+          <option value="strong-copyleft" ${f.license === 'strong-copyleft' ? 'selected' : ''}>Strong copyleft</option>
+        </select>
+        <select class="input" id="filter-demo" style="width:auto;padding:6px 9px;font-size:12px">
+          <option value="all">Все варианты</option>
+          <option value="yes" ${f.demo === 'yes' ? 'selected' : ''}>Только с живым демо</option>
+        </select>
+        <select class="input" id="filter-source" style="width:auto;padding:6px 9px;font-size:12px">
+          <option value="all">Все каталоги</option>
+          ${sources.map((s) => `<option value="${esc(s)}" ${f.source === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}
+        </select>
+      </div>
+      <p class="hint">${cands.length} из ${allCands.length} показано</p>
+    </div>
     <div id="job-panel"></div>
-    ${cands.length ? `<div class="gallery" id="gallery">${cands.map(cardHtml).join('')}</div>` : emptyState('Шаблонов пока нет', 'Запустите поиск: студия обойдёт реальные внешние источники и сохранит результаты.', '<button class="btn btn-accent" id="empty-search">Искать шаблоны</button>')}
+    ${allCands.length ? (cands.length ? `<div class="gallery" id="gallery">${cands.map(cardHtml).join('')}</div>` : emptyState('Ничего не найдено по фильтрам', 'Сбросьте фильтры или выполните новый поиск.', '<button class="btn btn-ghost" id="reset-filters">Сбросить фильтры</button>')) : emptyState('Шаблонов пока нет', 'Запустите поиск: студия обойдёт реальные внешние источники и сохранит результаты.', '<button class="btn btn-accent" id="empty-search">Искать шаблоны</button>')}
   `;
   renderShell(project, 'templates', body);
   renderLastRun(project);
 
+  $('#filter-license')?.addEventListener('change', (e) => { S.filters.license = e.target.value; renderTemplates(project); });
+  $('#filter-demo')?.addEventListener('change', (e) => { S.filters.demo = e.target.value; renderTemplates(project); });
+  $('#filter-source')?.addEventListener('change', (e) => { S.filters.source = e.target.value; renderTemplates(project); });
+  $('#reset-filters')?.addEventListener('click', () => { S.filters = { license: 'all', demo: 'all', source: 'all' }; renderTemplates(project); });
   $('#search-again')?.addEventListener('click', () => startSearch(project));
   $('#empty-search')?.addEventListener('click', () => startSearch(project));
-  $('#capture-missing')?.addEventListener('click', () => captureAll(project, cands.filter((c) => !shotFor(c, 'home', 1440)).map((c) => c.id)));
+  $('#capture-missing')?.addEventListener('click', () => captureAll(project, allCands.filter((c) => !shotFor(c, 'home', 1440)).map((c) => c.id)));
   $('#compare-selected')?.addEventListener('click', () => {
     if (S.compare.length < 2) { toast('Выберите минимум два шаблона', true); return; }
     location.hash = `#/p/${project.id}/compare`;

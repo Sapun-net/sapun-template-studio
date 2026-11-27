@@ -28,6 +28,9 @@ export async function extractArchive(archivePath, dest, log = () => {}) {
     const entries = stdout.split('\n').map((s) => s.trim()).filter(Boolean);
     if (!entries.length) throw new Error('TAR-архив пуст или повреждён');
     assertSafeEntries(entries, dest);
+    const verbose = await execFileP('tar', ['-tvzf', archivePath]);
+    const links = verbose.stdout.split('\n').filter((line) => /^[lh]/.test(line.trim()));
+    if (links.length) throw new Error(`TAR-архив содержит ${links.length} символических/жёстких ссылок — распаковка остановлена`);
     log(`TAR: ${entries.length} файлов, пути проверены`);
     await execFileP('tar', ['-xzf', archivePath, '-C', dest]);
     return entries;

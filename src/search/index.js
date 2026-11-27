@@ -9,12 +9,12 @@ function dedupeKey(c) {
   return normalizeUrl(c.repo_url) || normalizeUrl(c.demo_url) || `${c.source}:${c.source_key}`;
 }
 
-export async function runSearch(brief, { log = () => {} } = {}) {
+export async function runSearch(brief, { log = () => {}, adapters = ADAPTERS } = {}) {
   const sources = {};
   const all = [];
   const started = Date.now();
 
-  await Promise.all(ADAPTERS.map(async (adapter) => {
+  await Promise.all(adapters.map(async (adapter) => {
     const t0 = Date.now();
     try {
       const result = await adapter.search(brief, { log });
