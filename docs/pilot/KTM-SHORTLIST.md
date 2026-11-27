@@ -11,6 +11,12 @@
 
 Скриншоты студии: `docs/pilot/01-project.png`, `02-compare.png`, `03-ember-detail.png`, `04-acme-detail.png`, `05-gocart-detail.png`, `06-compare-mobile.png`. Сводные листы страниц: `07-ember-pages.jpg`, `08-acme-pages.jpg`, `09-gocart-pages.jpg`. Отдельная полоса сравнения с текущим KTM: `10-distinctiveness.jpg`.
 
+## Просмотр дизайна
+
+Сравнение переделано: сверху — компактные обзорные карточки с крупной кнопкой «Посмотреть дизайн», снизу — второстепенные технические детали. В полноэкранном просмотрщике доступны страницы, Desktop 1440 / Mobile 390, режимы «По ширине» / 100%, вертикальная прокрутка, предыдущий/следующий шаблон, возврат к сравнению и ссылка на оригинальное демо или локальную сборку Ember.
+
+Скриншоты приёмки: `viewer-01-overview.png`, `viewer-02-ember-100.png`, `viewer-03-acme-catalogue.png`, `viewer-04-gocart-mobile.png`, `viewer-05-gocart-mobile-browser.png`.
+
 ## Шортлист
 
 ### 1. Ember — thefrontkit starter

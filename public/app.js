@@ -5,6 +5,8 @@ const S = {
   compare: [],
   job: null,
   comparePage: {},
+  compareView: { page: 'home', width: 1440 },
+  viewer: null,
   detail: null,
   busy: false,
   filters: { license: 'all', demo: 'all', source: 'all' },
@@ -675,34 +677,100 @@ function closeModal() {
 }
 function escClose(e) { if (e.key === 'Escape') closeModal(); }
 
+const SHORTLIST_NOTES = {
+  'thefrontkit/nextjs-ecommerce-starter': 'Тёмный editorial и самый сильный визуальный характер. Полный storefront, но без готовых RU/EN/KA и резерва.',
+  'Blazity/enterprise-commerce': 'Плотный tech-каталог с фасетами и cart drawer. Требует Shopify + Algolia.',
+  'GreatStackDev/gocart': 'Пастельный gadget-магазин с мягкой 3D-подачей. Фильтры и каталог придётся достроить.',
+};
+
+function capturedPages(c, width = null) {
+  const order = ['home', 'catalogue', 'product', 'cart', 'menu'];
+  const pages = [...new Set((c.screenshots || [])
+    .filter((s) => s.status === 'captured' && (!width || Number(s.width) === Number(width)))
+    .map((s) => s.page))];
+  return pages.sort((a, b) => {
+    const ia = order.indexOf(a); const ib = order.indexOf(b);
+    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+  });
+}
+
+function commonCapturedPages(cands, width = null) {
+  if (!cands.length) return [];
+  const sets = cands.map((c) => new Set(capturedPages(c, width)));
+  return capturedPages(cands[0], width).filter((p) => sets.every((set) => set.has(p)));
+}
+
+function compareViewKey(projectId) {
+  return `studio-compare-view-${projectId}`;
+}
+
+function loadCompareView(project) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(compareViewKey(project.id)) || 'null');
+    if (saved && saved.page) S.compareView.page = saved.page;
+    if (saved && [1440, 390].includes(Number(saved.width))) S.compareView.width = Number(saved.width);
+  } catch { /* keep defaults */ }
+}
+
+function saveCompareView(project) {
+  localStorage.setItem(compareViewKey(project.id), JSON.stringify(S.compareView));
+}
+
+function demoTarget(c) {
+  if (c.demo_url) return { url: c.demo_url, label: 'Открыть демо ↗' };
+  if (c.raw?.local_preview_url) return { url: c.raw.local_preview_url, label: 'Локальная сборка ↗' };
+  return null;
+}
+
 /* ---------------- Compare ---------------- */
 function renderCompare(project) {
-  let ids = S.compare.filter((id) => project.candidates.some((c) => c.id === id));
+  const ids = S.compare.filter((id) => project.candidates.some((c) => c.id === id));
   const cands = ids.map((id) => project.candidates.find((c) => c.id === id)).filter(Boolean);
+  const pages = commonCapturedPages(cands);
+  if (pages.length && !pages.includes(S.compareView.page)) S.compareView.page = pages.includes('home') ? 'home' : pages[0];
+  const page = S.compareView.page;
+  const width = S.compareView.width;
+
   const body = cands.length >= 2 ? `
-    <div class="toolbar">
-      <div class="chip-row"><span class="badge">${cands.length} варианта</span><span class="hint">Сравнение реальных страниц, не AI-макетов</span></div>
+    <div class="compare-intro">
+      <div>
+        <div class="kicker">Визуальное сравнение</div>
+        <h2 class="compare-title">Сначала рассмотрите дизайн — потом сравнивайте</h2>
+        <p class="hint">Откройте каждый вариант крупно. Ниже — только обзорные фрагменты; полный снимок доступен в просмотрщике.</p>
+      </div>
       <button class="btn btn-ghost btn-sm" id="clear-compare">Очистить</button>
     </div>
-    <div class="compare-grid" style="--cols:${cands.length}">
-      ${cands.map((c) => compareCol(c, project)).join('')}
+    <div class="compare-viewbar">
+      <div class="compare-pages" role="tablist" aria-label="Страница сравнения">
+        ${pages.map((p) => `<button class="chip ${p === page ? 'is-active' : ''}" data-cmp-global-page="${esc(p)}" role="tab" aria-selected="${p === page}">${esc(PAGE_LABEL[p] || p)}</button>`).join('')}
+      </div>
+      <div class="compare-widths" role="group" aria-label="Ширина сравнения">
+        <button class="chip ${width === 1440 ? 'is-active' : ''}" data-cmp-global-width="1440">Desktop 1440</button>
+        <button class="chip ${width === 390 ? 'is-active' : ''}" data-cmp-global-width="390">Mobile 390</button>
+      </div>
     </div>
-    <div class="table-scroll"><table class="compare-table">
-      <thead><tr><th>Критерий</th>${cands.map((c) => `<th>${esc(c.name)}</th>`).join('')}</tr></thead>
-      <tbody>
-        ${[
-          ['Источник', (c) => esc(c.source)],
-          ['Лицензия', (c) => licenseBadge(c)],
-          ['Стек', (c) => esc(c.stack || '—')],
-          ['Страницы', (c) => (c.pages || []).map((p) => PAGE_LABEL[p] || p).join(', ') || '—'],
-          ['Снимки', (c) => `${(c.screenshots || []).filter((s) => s.status === 'captured').length} реальных`],
-          ['Недостающие функции', (c) => `${(c.missing || []).length}`],
-          ['Score', (c) => `${c.score ?? 0}/100`],
-          ['Статус', (c) => statusBadge(c.status)],
-        ].map(([label, fn]) => `<tr><th>${label}</th>${cands.map((c) => `<td>${fn(c)}</td>`).join('')}</tr>`).join('')}
-      </tbody>
-    </table></div>
-    <p class="hint" style="margin-top:12px">Рекомендация студии — это Score по требованиям брифа, а не решение за владельца. Утверждение выполняется вручную в карточке шаблона.</p>
+    <div class="compare-stage">
+      ${cands.map((c, i) => compareCard(c, project, page, width, i, ids)).join('')}
+    </div>
+    <details class="compare-tech">
+      <summary>Технические детали, источники и Score <span class="hint">— второстепенно</span></summary>
+      <div class="table-scroll"><table class="compare-table">
+        <thead><tr><th>Критерий</th>${cands.map((c) => `<th>${esc(c.name)}</th>`).join('')}</tr></thead>
+        <tbody>
+          ${[
+            ['Источник', (c) => esc(c.source)],
+            ['Лицензия', (c) => licenseBadge(c)],
+            ['Стек', (c) => esc(c.stack || '—')],
+            ['Страницы', (c) => (c.pages || []).map((p) => PAGE_LABEL[p] || p).join(', ') || '—'],
+            ['Снимки', (c) => `${(c.screenshots || []).filter((s) => s.status === 'captured').length} реальных`],
+            ['Недостающие функции', (c) => `${(c.missing || []).length}`],
+            ['Score', (c) => `${c.score ?? 0}/100`],
+            ['Статус', (c) => statusBadge(c.status)],
+          ].map(([label, fn]) => `<tr><th>${label}</th>${cands.map((c) => `<td>${fn(c)}</td>`).join('')}</tr>`).join('')}
+        </tbody>
+      </table></div>
+    </details>
+    <p class="hint compare-footnote">Score — справочная величина по требованиям брифа, а не решение за владельца. Утверждение выполняется вручную в карточке шаблона.</p>
   ` : emptyState('Нужно выбрать два шаблона', 'Отметьте 2–3 варианта в галерее и вернитесь в сравнение.', `<a class="btn btn-accent" href="#/p/${esc(project.id)}/templates">К галерее</a>`);
   renderShell(project, 'compare', body);
 
@@ -711,45 +779,213 @@ function renderCompare(project) {
     localStorage.setItem(`studio-compare-${project.id}`, '[]');
     renderCompare(project);
   });
-  document.querySelectorAll('[data-cmp-page]').forEach((b) => b.addEventListener('click', () => {
-    S.comparePage[b.dataset.cmpId] = b.dataset.cmpPage;
+  document.querySelectorAll('[data-cmp-global-page]').forEach((b) => b.addEventListener('click', () => {
+    S.compareView.page = b.dataset.cmpGlobalPage;
+    saveCompareView(project);
     renderCompare(project);
   }));
-  document.querySelectorAll('[data-cmp-width]').forEach((b) => b.addEventListener('click', () => {
-    S.comparePage[`${b.dataset.cmpId}-w`] = Number(b.dataset.cmpWidth);
+  document.querySelectorAll('[data-cmp-global-width]').forEach((b) => b.addEventListener('click', () => {
+    S.compareView.width = Number(b.dataset.cmpGlobalWidth);
+    saveCompareView(project);
     renderCompare(project);
+  }));
+  document.querySelectorAll('[data-viewer-open]').forEach((b) => b.addEventListener('click', () => {
+    const index = Math.max(0, ids.indexOf(b.dataset.viewerOpen));
+    openViewer(project, ids, index, { page, width });
   }));
   document.querySelectorAll('[data-cmp-detail]').forEach((b) => b.addEventListener('click', () => openDetail(project, b.dataset.cmpDetail)));
 }
 
-function compareCol(c, project) {
-  const pages = pagesOf(c);
-  const page = S.comparePage[c.id] || 'home';
-  const width = S.comparePage[`${c.id}-w`] || 1440;
+function compareCard(c, project, page, width, index, ids) {
   const shot = shotFor(c, page, width);
-  return `<div class="compare-col">
-    <div class="compare-col-head">
-      <div class="tcard-source">${esc(c.source)} · ${esc(c.license)}</div>
+  const note = SHORTLIST_NOTES[c.source_key] || c.description || 'Сравните композицию, типографику и плотность на реальном снимке.';
+  const demo = demoTarget(c);
+  const media = shot
+    ? `<button class="compare-card-media" data-viewer-open="${esc(c.id)}" aria-label="Посмотреть ${esc(c.name)} крупно">
+         <img src="${mediaUrl(shot.path)}" alt="${esc(c.name)} — ${esc(PAGE_LABEL[page] || page)} @ ${width}px" loading="lazy">
+         <span class="compare-open-hint">Открыть крупно ↗</span>
+       </button>`
+    : `<div class="compare-card-media is-empty"><div class="shot-empty"><strong>Нет снимка ${esc(PAGE_LABEL[page] || page)}</strong><span>Студия не подменяет страницу макетом.</span></div></div>`;
+  return `<article class="compare-card">
+    <div class="compare-card-head">
+      <div class="compare-card-kicker">${esc(c.source)} · ${esc(c.license)}</div>
       <h3>${esc(c.name)}</h3>
-      <div class="chip-row">${statusBadge(c.status)}<span class="badge">${c.score ?? 0}/100</span>${c.stars ? `<span class="badge">★ ${c.stars}</span>` : ''}</div>
     </div>
-    <div class="compare-shot">
-      ${shot ? `<img src="${mediaUrl(shot.path)}" alt="${esc(c.name)} ${page}">` : `<div class="shot-empty"><span>Нет снимка ${esc(PAGE_LABEL[page] || page)} @ ${width}</span><button class="btn btn-sm btn-ghost" data-cmp-detail="${esc(c.id)}">Открыть карточку</button></div>`}
+    ${media}
+    <div class="compare-card-body">
+      <p class="compare-card-note">${esc(note)}</p>
+      <div class="compare-card-meta"><span>Score ${c.score ?? 0}</span>${c.stars ? `<span>★ ${c.stars}</span>` : ''}<span>${(c.screenshots || []).filter((s) => s.status === 'captured').length} снимков</span></div>
+      <div class="compare-card-actions">
+        ${shot ? `<button class="btn btn-accent btn-sm" data-viewer-open="${esc(c.id)}">Посмотреть дизайн →</button>` : `<button class="btn btn-ghost btn-sm" data-cmp-detail="${esc(c.id)}">Открыть карточку</button>`}
+        ${demo ? `<a class="btn btn-ghost btn-sm" href="${esc(demo.url)}" target="_blank" rel="noreferrer">${esc(demo.label)}</a>` : ''}
+        <button class="chip" data-cmp-detail="${esc(c.id)}">Детали</button>
+      </div>
     </div>
-    <div class="compare-links">
-      <div class="chip-row">
-        ${pages.slice(0, 5).map((p) => `<button class="chip" data-cmp-page="${esc(p)}" data-cmp-id="${esc(c.id)}" style="${p === page ? 'background:var(--ink);color:#fff' : ''}">${esc(PAGE_LABEL[p] || p)}</button>`).join('')}
+  </article>`;
+}
+
+/* ---------------- Full-screen viewer ---------------- */
+function openViewer(project, ids, index, { page, width } = {}) {
+  const c = project.candidates.find((x) => x.id === ids[index]);
+  if (!c) return;
+  const available = capturedPages(c, width || S.compareView.width);
+  S.viewer = {
+    ids: ids.slice(),
+    index,
+    page: available.includes(page) ? page : (available.includes('home') ? 'home' : available[0]),
+    width: width || S.compareView.width,
+    zoom: 'fit',
+    returnFocus: document.activeElement,
+    scrollY: window.scrollY,
+  };
+  document.body.classList.add('viewer-open');
+  renderViewer(project);
+}
+
+function viewerCandidate(project) {
+  return project.candidates.find((c) => c.id === S.viewer?.ids[S.viewer.index]);
+}
+
+function viewerStep(project, delta) {
+  if (!S.viewer) return;
+  const n = S.viewer.ids.length;
+  S.viewer.index = (S.viewer.index + delta + n) % n;
+  const c = viewerCandidate(project);
+  if (!c) return;
+  const available = capturedPages(c, S.viewer.width);
+  if (!available.includes(S.viewer.page)) S.viewer.page = available.includes('home') ? 'home' : available[0];
+  renderViewer(project);
+}
+
+function closeViewer(project) {
+  if (!S.viewer) return;
+  const focus = S.viewer.returnFocus;
+  const scrollY = S.viewer.scrollY || 0;
+  S.viewer = null;
+  document.body.classList.remove('viewer-open');
+  $('#viewer-root').innerHTML = '';
+  document.removeEventListener('keydown', viewerKeys);
+  if (project) renderCompare(project);
+  requestAnimationFrame(() => {
+    window.scrollTo(0, scrollY);
+    try { focus?.focus?.(); } catch { /* element may be gone */ }
+  });
+}
+
+function viewerKeys(e) {
+  if (!S.viewer) return;
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    closeViewer(S.project);
+    return;
+  }
+  if (e.target?.closest('input, textarea, select')) return;
+  if (e.key === 'ArrowLeft') {
+    e.preventDefault();
+    viewerStep(S.project, -1);
+  } else if (e.key === 'ArrowRight') {
+    e.preventDefault();
+    viewerStep(S.project, 1);
+  }
+}
+
+function renderViewer(project) {
+  const root = $('#viewer-root');
+  const v = S.viewer;
+  if (!root || !v) return;
+  const c = viewerCandidate(project);
+  if (!c) { closeViewer(project); return; }
+  const available = capturedPages(c, v.width);
+  if (available.length && !available.includes(v.page)) v.page = available.includes('home') ? 'home' : available[0];
+  const shot = shotFor(c, v.page, v.width);
+  const demo = demoTarget(c);
+  const pageLabel = PAGE_LABEL[v.page] || v.page;
+  const canvasStyle = v.zoom === 'actual'
+    ? `width:${v.width}px;max-width:none`
+    : `width:100%;max-width:${v.width}px`;
+  const imageStyle = v.zoom === 'actual'
+    ? `width:${v.width}px;max-width:none`
+    : 'width:100%;max-width:100%';
+
+  root.innerHTML = `<div class="viewer" role="dialog" aria-modal="true" aria-label="${esc(c.name)} — просмотр дизайна">
+    <header class="viewer-head">
+      <div class="viewer-head-main">
+        <div class="viewer-kicker">${esc(c.source)} · ${esc(c.license)} · ${v.index + 1} / ${v.ids.length}</div>
+        <h2>${esc(c.name)}</h2>
+        <div class="viewer-caption">${esc(pageLabel)} · ${v.width} px · ${v.zoom === 'actual' ? '100%' : 'по ширине'}</div>
       </div>
-      <div class="chip-row">
-        <button class="chip" data-cmp-width="1440" data-cmp-id="${esc(c.id)}" style="${width === 1440 ? 'background:var(--ink);color:#fff' : ''}">1440</button>
-        <button class="chip" data-cmp-width="390" data-cmp-id="${esc(c.id)}" style="${width === 390 ? 'background:var(--ink);color:#fff' : ''}">390</button>
+      <div class="viewer-head-actions">
+        ${demo ? `<a class="btn btn-ghost btn-sm viewer-demo" href="${esc(demo.url)}" target="_blank" rel="noreferrer">${esc(demo.label)}</a>` : ''}
+        <button class="btn btn-accent btn-sm viewer-close" data-viewer-close title="Закрыть просмотр (Esc)">Назад к сравнению ×</button>
       </div>
-      <div class="chip-row" style="margin-top:4px">
-        ${c.demo_url ? `<a class="chip" href="${esc(c.demo_url)}" target="_blank" rel="noreferrer">Демо ↗</a>` : ''}
-        <button class="chip" data-cmp-detail="${esc(c.id)}">Детали и утверждение</button>
+    </header>
+    <div class="viewer-toolbar">
+      <div class="viewer-pages" role="tablist" aria-label="Страница просмотра">
+        ${available.map((p) => `<button class="chip ${p === v.page ? 'is-active' : ''}" data-viewer-page="${esc(p)}" role="tab" aria-selected="${p === v.page}">${esc(PAGE_LABEL[p] || p)}</button>`).join('')}
+      </div>
+      <div class="viewer-controls">
+        <div class="segmented" role="group" aria-label="Ширина">
+          <button class="${v.width === 1440 ? 'is-active' : ''}" data-viewer-width="1440">Desktop 1440</button>
+          <button class="${v.width === 390 ? 'is-active' : ''}" data-viewer-width="390">Mobile 390</button>
+        </div>
+        <div class="segmented" role="group" aria-label="Масштаб">
+          <button class="${v.zoom === 'fit' ? 'is-active' : ''}" data-viewer-zoom="fit">По ширине</button>
+          <button class="${v.zoom === 'actual' ? 'is-active' : ''}" data-viewer-zoom="actual">100%</button>
+        </div>
+        <div class="viewer-nav">
+          <button class="btn btn-ghost btn-sm" data-viewer-prev title="Предыдущий шаблон (←)">← <span>Предыдущий</span></button>
+          <button class="btn btn-ghost btn-sm" data-viewer-next title="Следующий шаблон (→)"><span>Следующий</span> →</button>
+        </div>
+      </div>
+    </div>
+    <div class="viewer-progress"><i id="viewer-progress-bar"></i></div>
+    <div class="viewer-scroll-hint" id="viewer-scroll-hint">Прокрутите страницу ↓</div>
+    <div class="viewer-stage" id="viewer-stage">
+      <div class="viewer-canvas" style="${canvasStyle}">
+        ${shot ? `<img class="viewer-img" src="${mediaUrl(shot.path)}" alt="${esc(c.name)} — ${esc(pageLabel)} @ ${v.width}px" style="${imageStyle}">` : `<div class="viewer-empty"><strong>Нет реального снимка «${esc(pageLabel)}» @ ${v.width}px</strong><span>Выберите другую страницу или ширину. Студия не подменяет отсутствующий снимок AI-макетом.</span></div>`}
       </div>
     </div>
   </div>`;
+
+  root.querySelector('[data-viewer-close]').onclick = () => closeViewer(project);
+  root.querySelector('[data-viewer-prev]').onclick = () => viewerStep(project, -1);
+  root.querySelector('[data-viewer-next]').onclick = () => viewerStep(project, 1);
+  root.querySelectorAll('[data-viewer-page]').forEach((b) => b.addEventListener('click', () => {
+    S.viewer.page = b.dataset.viewerPage;
+    S.compareView.page = S.viewer.page;
+    saveCompareView(project);
+    renderViewer(project);
+  }));
+  root.querySelectorAll('[data-viewer-width]').forEach((b) => b.addEventListener('click', () => {
+    S.viewer.width = Number(b.dataset.viewerWidth);
+    S.compareView.width = S.viewer.width;
+    const cNow = viewerCandidate(project);
+    const pagesNow = capturedPages(cNow, S.viewer.width);
+    if (!pagesNow.includes(S.viewer.page)) S.viewer.page = pagesNow.includes('home') ? 'home' : pagesNow[0];
+    S.compareView.page = S.viewer.page;
+    saveCompareView(project);
+    renderViewer(project);
+  }));
+  root.querySelectorAll('[data-viewer-zoom]').forEach((b) => b.addEventListener('click', () => {
+    S.viewer.zoom = b.dataset.viewerZoom;
+    renderViewer(project);
+  }));
+  const stageEl = root.querySelector('#viewer-stage');
+  const barEl = root.querySelector('#viewer-progress-bar');
+  const hintEl = root.querySelector('#viewer-scroll-hint');
+  const updateScroll = () => {
+    if (!stageEl) return;
+    const max = stageEl.scrollHeight - stageEl.clientHeight;
+    const pct = max > 0 ? Math.min(100, Math.max(0, (stageEl.scrollTop / max) * 100)) : 0;
+    if (barEl) barEl.style.width = `${pct}%`;
+    if (hintEl) hintEl.classList.toggle('is-hidden', max <= 40 || stageEl.scrollTop > 24);
+  };
+  stageEl?.addEventListener('scroll', updateScroll, { passive: true });
+  root.querySelector('.viewer-img')?.addEventListener('load', updateScroll);
+  updateScroll();
+  document.removeEventListener('keydown', viewerKeys);
+  document.addEventListener('keydown', viewerKeys);
+  root.querySelector('[data-viewer-close]')?.focus();
 }
 
 /* ---------------- Lock ---------------- */
@@ -951,6 +1187,7 @@ async function route() {
     try {
       const { project } = await api(`/api/projects/${m[1]}`);
       S.project = project;
+      loadCompareView(project);
       if (!S.projects.length) {
         try { const list = await api('/api/projects'); S.projects = list.projects; } catch { /* sidebar can stay empty */ }
       }
