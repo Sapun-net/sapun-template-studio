@@ -275,7 +275,7 @@ export function getCandidate(cid) {
 
 export function updateCandidate(cid, fields) {
   const d = getDb();
-  const allowed = ['status', 'pinned_commit', 'version_pin', 'demo_url', 'score', 'missing_json', 'pages_json', 'detected_json'];
+  const allowed = ['status', 'pinned_commit', 'version_pin', 'demo_url', 'score', 'missing_json', 'pages_json', 'detected_json', 'raw_json'];
   const sets = [];
   const vals = [];
   for (const [k, v] of Object.entries(fields)) {
@@ -291,6 +291,14 @@ export function updateCandidate(cid, fields) {
 
 export function setCandidateStatus(cid, status) {
   return updateCandidate(cid, { status });
+}
+
+export function setCandidatePreview(cid, url, targets = null) {
+  const c = getCandidate(cid);
+  if (!c) return null;
+  const raw = { ...(c.raw || {}), local_preview_url: url || '', local_preview_set_at: nowIso() };
+  if (targets && typeof targets === 'object') raw.target_pages = targets;
+  return updateCandidate(cid, { raw_json: JSON.stringify(raw) });
 }
 
 export function saveScreenshots(candidateId, shots) {

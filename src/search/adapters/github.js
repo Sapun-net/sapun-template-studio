@@ -6,8 +6,8 @@ const WEAK = new Set(['mpl-2.0', 'lgpl-2.1', 'lgpl-3.0', 'epl-2.0', 'cc-by-4.0',
 const STRONG = new Set(['gpl-2.0', 'gpl-3.0', 'agpl-3.0']);
 
 const PAGE_PATTERNS = [
-  ['home', /^(index\.(html?|php|jsx?|tsx?)|app\/page\.(jsx?|tsx?)|pages\/index\.(jsx?|tsx?)|src\/pages\/index\.(jsx?|tsx?)|src\/app\/(?:.*\/)?page\.(jsx?|tsx?))$/i],
-  ['catalogue', /(^|\/)(shop|store|products?|catalog|catalogue|collections?|categories)(\/|\.|-|_|$)/i],
+  ['home', /^(?:(?:.*\/)?app\/(?:\([^/]+\)\/)*(?:page|(?:.*\/)?home(?:\/.*)?\/page)|(?:src\/)?pages\/index|index)\.(jsx?|tsx?|html?|php)$/i],
+  ['catalogue', /(^|\/)(shop|store|products?|catalog|catalogue|collections?|categories?|search)(\/|\.|-|_|$)/i],
   ['product', /(^|\/)(product|products?|item|pdp)(\/|\.|-|_|$)|\[(slug|id|handle)\]/i],
   ['cart', /(^|\/)cart(\/|\.|-|_|$)/i],
   ['checkout', /(^|\/)checkout(\/|\.|-|_|$)/i],
@@ -131,9 +131,23 @@ export const githubAdapter = {
     const log = ctx.log || (() => {});
     const token = await githubToken();
     const headers = token ? { authorization: `Bearer ${token}` } : {};
-    const queries = repoQueries(brief);
+    const repoList = Array.isArray(ctx.repoList) ? ctx.repoList.filter(Boolean) : null;
+    const queries = repoList ? [] : repoQueries(brief);
     const found = new Map();
     const errors = [];
+
+    if (repoList) {
+      log('github', `Проверенный список free-starters: ${repoList.length} репозиториев`);
+      for (const fullName of repoList) {
+        try {
+          const { data } = await fetchJson(`https://api.github.com/repos/${fullName}`, { headers, timeout: 20000 });
+          if (data?.full_name) found.set(data.full_name, data);
+        } catch (err) {
+          errors.push(`GitHub ${fullName}: ${err.message}`);
+          log('github', `Не удалось получить ${fullName}: ${err.message}`);
+        }
+      }
+    }
 
     for (const q of queries) {
       const url = `https://api.github.com/search/repositories?q=${encodeURIComponent(q)}&sort=stars&order=desc&per_page=10`;
@@ -202,7 +216,10 @@ export const githubAdapter = {
           const r = await fetchText(`https://raw.githubusercontent.com/${repo.full_name}/${sha}/README.md`, { timeout: 12000 });
           if (r.ok) readme = r.text.slice(0, 20000);
         } catch { /* readme optional */ }
-        const demoCandidate = repo.homepage || extractDemoFromReadme(readme);
+        const override = ctx.demoOverrides && Object.prototype.hasOwnProperty.call(ctx.demoOverrides, repo.full_name)
+          ? ctx.demoOverrides[repo.full_name]
+          : undefined;
+        const demoCandidate = override !== undefined ? override : (repo.homepage || extractDemoFromReadme(readme));
         const verified = await verifyDemo(demoCandidate);
         if (verified.ok) {
           base.demo_url = normalizeUrl(verified.url);
@@ -212,7 +229,7 @@ export const githubAdapter = {
           base.raw.demo_verified = false;
           base.raw.demo_note = `Публичная демоверсия не подтверждена: ${verified.reason}`;
         }
-        if ((repo.stargazers_count || 0) < 5 && !base.demo_url) return null;
+        if ((repo.stargazers_count || 0) < 5 && !base.demo_url && !ctx.allowLowStars) return null;
       } catch (err) {
         base.raw.enrich_error = err.message;
       }

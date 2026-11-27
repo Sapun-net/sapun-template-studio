@@ -22,7 +22,7 @@ const STATUS_LABEL = {
 };
 
 const PAGE_LABEL = {
-  home: 'Главная', catalogue: 'Каталог', product: 'Товар', cart: 'Корзина',
+  home: 'Главная', catalogue: 'Каталог', product: 'Товар', cart: 'Корзина', menu: 'Меню',
   checkout: 'Оформление', about: 'О компании', contact: 'Контакты', blog: 'Блог',
   admin: 'Админка', auth: 'Вход', wishlist: 'Избранное', search: 'Поиск',
 };
@@ -562,6 +562,7 @@ function openDetail(project, candidateId) {
           <tr><th>Score</th><td>${c.score ?? 0} / 100 ${c.stars ? `· ★ ${c.stars}` : ''}</td></tr>
           <tr><th>Статус</th><td>${statusBadge(c.status)}</td></tr>
           <tr><th>Демо</th><td>${c.demo_url ? `<a href="${esc(c.demo_url)}" target="_blank" rel="noreferrer">Открыть оригинал ↗</a>` : '<span class="hint">Публичная демоверсия не подтверждена</span>'}</td></tr>
+          ${c.raw?.local_preview_url ? `<tr><th>Local preview</th><td><a href="${esc(c.raw.local_preview_url)}" target="_blank" rel="noreferrer">Локальная сборка ↗</a> <span class="hint">(проверена)</span></td></tr>` : ''}
           ${c.repo_url ? `<tr><th>Исходники</th><td><a href="${esc(c.repo_url)}" target="_blank" rel="noreferrer">${esc(c.repo_url.replace('https://github.com/', ''))} ↗</a></td></tr>` : ''}
           ${c.download_url ? `<tr><th>Архив</th><td><a href="${esc(c.download_url)}" target="_blank" rel="noreferrer">Скачать бесплатную версию ↗</a></td></tr>` : ''}
           ${c.pinned_commit ? `<tr><th>Commit</th><td><code>${esc(c.pinned_commit.slice(0, 12))}</code></td></tr>` : ''}
@@ -576,6 +577,11 @@ function openDetail(project, candidateId) {
       <span style="flex:1"></span>
       ${c.status === 'OWNER_APPROVED' ? '<span class="badge accent">Утверждён</span>' : `<button class="btn btn-accent btn-sm" id="open-approve" ${shotFor(c, 'home', 1440) && shotFor(c, 'home', 390) ? '' : 'disabled title="Нужны снимки home 1440 и 390"'}>Утвердить этот шаблон</button>`}
     </div>
+    <div class="form-actions" style="margin-top:10px;align-items:center;gap:8px">
+      <span class="hint" style="flex:1 1 100%">Next.js/React без публичного демо: укажите локальный адрес сборки, затем снимите экраны.</span>
+      <input id="local-preview-url" class="input" style="max-width:320px" placeholder="http://127.0.0.1:3100" value="${esc(c.raw?.local_preview_url || '')}">
+      <button class="btn btn-ghost btn-sm" id="save-local-preview">Проверить и сохранить</button>
+    </div>
     <div id="approve-box"></div>
   `;
   const root = $('#modal-root');
@@ -585,6 +591,22 @@ function openDetail(project, candidateId) {
   </div></div>`;
   root.querySelector('[data-close]').onclick = closeModal;
   root.querySelector('.modal-backdrop').addEventListener('click', (e) => { if (e.target.classList.contains('modal-backdrop')) closeModal(); });
+  root.querySelector('#save-local-preview').onclick = async () => {
+    const btn = root.querySelector('#save-local-preview');
+    btn.disabled = true; btn.textContent = 'Проверяю…';
+    try {
+      await api(`/api/projects/${project.id}/candidates/${c.id}/preview`, {
+        method: 'POST', body: { url: root.querySelector('#local-preview-url').value.trim() },
+      });
+      const data = await api(`/api/projects/${project.id}`);
+      S.project = data.project;
+      openDetail(S.project, c.id);
+      toast('Local preview сохранён');
+    } catch (err) {
+      toast(err.message, true);
+      btn.disabled = false; btn.textContent = 'Проверить и сохранить';
+    }
+  };
   document.addEventListener('keydown', escClose);
   renderDetailShot(c);
   root.querySelectorAll('[data-page]').forEach((b) => b.addEventListener('click', () => {
@@ -929,10 +951,20 @@ async function route() {
     try {
       const { project } = await api(`/api/projects/${m[1]}`);
       S.project = project;
+      if (!S.projects.length) {
+        try { const list = await api('/api/projects'); S.projects = list.projects; } catch { /* sidebar can stay empty */ }
+      }
       S.view = m[2] || 'templates';
-      const stored = localStorage.getItem(`studio-compare-${project.id}`);
-      S.compare = stored ? JSON.parse(stored) : [];
-      S.compare = S.compare.filter((id) => project.candidates.some((c) => c.id === id));
+      const query = new URLSearchParams((hash.split('?')[1] || ''));
+      const fromUrl = query.get('compare');
+      if (fromUrl) {
+        S.compare = fromUrl.split(',').filter((id) => project.candidates.some((c) => c.id === id)).slice(0, 3);
+        localStorage.setItem(`studio-compare-${project.id}`, JSON.stringify(S.compare));
+      } else {
+        const stored = localStorage.getItem(`studio-compare-${project.id}`);
+        S.compare = stored ? JSON.parse(stored) : [];
+        S.compare = S.compare.filter((id) => project.candidates.some((c) => c.id === id));
+      }
       renderNav();
       if (S.view === 'brief') renderBrief(project);
       else if (S.view === 'compare') renderCompare(project);

@@ -1,9 +1,10 @@
 import { githubAdapter } from './adapters/github.js';
 import { templatemoAdapter } from './adapters/templatemo.js';
 import { html5upAdapter } from './adapters/html5up.js';
+import { curatedAdapter } from './adapters/curated.js';
 import { normalizeUrl, nowIso } from '../util.js';
 
-export const ADAPTERS = [githubAdapter, templatemoAdapter, html5upAdapter];
+export const ADAPTERS = [githubAdapter, templatemoAdapter, html5upAdapter, curatedAdapter];
 
 function dedupeKey(c) {
   return normalizeUrl(c.repo_url) || normalizeUrl(c.demo_url) || `${c.source}:${c.source_key}`;

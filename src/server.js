@@ -7,7 +7,7 @@ import { parseBrief } from './brief.js';
 import {
   createProject, listProjects, getProject, updateProject, upsertCandidates, getCandidate,
   saveSelection, saveLock, saveBuild, getBuild, saveReview, createRun, appendRunLog, finishRun,
-  getSelection, exportBundle, getDb, pruneCandidates,
+  getSelection, exportBundle, getDb, pruneCandidates, setCandidatePreview,
 } from './db.js';
 import { runSearch, ADAPTERS } from './search/index.js';
 import { captureCandidates } from './screenshots.js';
@@ -184,6 +184,30 @@ const server = http.createServer(async (req, res) => {
           }
         }, { onLogEntry: (entry) => appendRunLog(runId, entry) });
         json(res, 202, { jobId: job.id, runId });
+        return;
+      }
+
+      const previewMatch = rest.match(/^\/candidates\/([^/]+)\/preview$/);
+      if (previewMatch && req.method === 'POST') {
+        const cid = previewMatch[1];
+        const candidate = getCandidate(cid);
+        if (!candidate || candidate.project_id !== projectId) { json(res, 404, { error: 'Кандидат не найден в проекте' }); return; }
+        const body = await readBody(req);
+        let url = String(body.url || '').trim();
+        if (url && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/i.test(url)) {
+          json(res, 400, { error: 'Local preview должен быть http://127.0.0.1:<port> или http://localhost:<port>' });
+          return;
+        }
+        if (url) {
+          try {
+            const ping = await fetch(url, { signal: AbortSignal.timeout(6000), redirect: 'follow' });
+            if (!ping.ok) throw new Error(`HTTP ${ping.status}`);
+          } catch (err) {
+            json(res, 409, { error: `Local preview недоступен: ${err.message}` });
+            return;
+          }
+        }
+        json(res, 200, { candidate: setCandidatePreview(cid, url, body.target_pages || null) });
         return;
       }
 

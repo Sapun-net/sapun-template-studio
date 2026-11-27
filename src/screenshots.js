@@ -87,8 +87,9 @@ async function captureForCandidate(browser, candidate, { log = () => {} } = {}) 
   const dir = ensureDir(path.join(MEDIA_DIR, key));
   const shots = [];
   let preview = null;
-  let baseUrl = candidate.demo_url;
-  let sourceNote = 'Живая демоверсия шаблона';
+  const localPreview = String(candidate.raw?.local_preview_url || '').trim();
+  let baseUrl = localPreview || candidate.demo_url;
+  let sourceNote = localPreview ? 'Проверенная локальная сборка (local preview)' : 'Живая демоверсия шаблона';
 
   if (!baseUrl) {
     log(`${candidate.name}: публичной демоверсии нет — пробую безопасную локальную статическую сборку`);
@@ -118,7 +119,11 @@ async function captureForCandidate(browser, candidate, { log = () => {} } = {}) 
     reducedMotion: 'reduce',
     colorScheme: 'light',
   });
-  await blockPrivate(context, preview?.url);
+  let allowedOrigin = preview?.url || null;
+  if (!allowedOrigin && localPreview) {
+    try { allowedOrigin = new URL(localPreview).origin; } catch { /* invalid stored preview */ }
+  }
+  await blockPrivate(context, allowedOrigin);
   const page = await context.newPage();
 
   try {
@@ -137,9 +142,14 @@ async function captureForCandidate(browser, candidate, { log = () => {} } = {}) 
       if (width === 1440) {
         const found = await discoverLinks(page).catch(() => ({}));
         const wanted = [...new Set([...(candidate.pages || []), 'catalogue', 'product', 'cart'])].filter((p) => p !== 'home');
+        const overrides = candidate.raw?.target_pages || {};
         const targets = [];
         for (const p of wanted) {
-          if (found[p]) targets.push({ page: p, url: found[p] });
+          const rawUrl = overrides[p] || found[p];
+          if (!rawUrl) continue;
+          try {
+            targets.push({ page: p, url: new URL(rawUrl, baseUrl).toString() });
+          } catch { /* invalid override */ }
           if (targets.length >= 3) break;
         }
         candidate._discovered = found;
