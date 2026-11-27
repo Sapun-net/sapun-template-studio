@@ -18,6 +18,8 @@ const DEMO_OVERRIDES = {
   // storefront, so do not present it as one; screenshots use a local build.
   'thefrontkit/nextjs-ecommerce-starter': '',
   'GreatStackDev/QuickCart': '',
+  // The project homepage is a Zeon Studio preview wrapper; use the actual demo.
+  'zeon-studio/commerceplate': 'https://commerceplate.netlify.app/',
 };
 
 export const curatedAdapter = {
