@@ -246,7 +246,7 @@ button.chip:hover { border-color: var(--accent); color: var(--accent-dark); }
 .approve-box .textarea { min-height: 64px; background: #fff; }
 
 /* ---------- Compare ---------- */
-.compare-grid { display: grid; gap: 14px; align-items: start; overflow-x: auto; }
+.compare-grid { display: grid; gap: 14px; align-items: start; overflow-x: auto; grid-template-columns: repeat(var(--cols, 2), minmax(280px, 1fr)); }
 .compare-col { border: 1px solid var(--line); border-radius: 9px; background: var(--panel); overflow: hidden; min-width: 0; }
 .compare-col-head { padding: 12px 14px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 5px; }
 .compare-col-head h3 { font-size: 18px; line-height: 1.1; }
@@ -320,4 +320,5 @@ button.chip:hover { border-color: var(--accent); color: var(--accent-dark); }
   .doc { padding: 20px 16px; }
   .doc pre { max-width: 100%; }
   .build-grid, .brief-grid { grid-template-columns: minmax(0, 1fr); }
+  .compare-grid { grid-template-columns: 1fr; overflow-x: visible; }
 }

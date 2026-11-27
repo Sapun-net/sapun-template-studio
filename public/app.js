@@ -684,7 +684,7 @@ function renderCompare(project) {
       <div class="chip-row"><span class="badge">${cands.length} варианта</span><span class="hint">Сравнение реальных страниц, не AI-макетов</span></div>
       <button class="btn btn-ghost btn-sm" id="clear-compare">Очистить</button>
     </div>
-    <div class="compare-grid" style="grid-template-columns:repeat(${cands.length},minmax(280px,1fr))">
+    <div class="compare-grid" style="--cols:${cands.length}">
       ${cands.map((c) => compareCol(c, project)).join('')}
     </div>
     <div class="table-scroll"><table class="compare-table">

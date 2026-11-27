@@ -8,7 +8,7 @@
 
 Поиск выполнен через интерфейс SAPUN Site Studio: GitHub, TemplateMo, HTML5 UP и курируемый список проверенных free-starters. HTML5 UP корректно пропущен для e-commerce. Всего найдено 21 уникальное предложение; визуально рассмотрено 8+ кандидатов, для трёх финалистов сняты реальные браузерные снимки 1440/390.
 
-Скриншоты студии: `docs/pilot/01-project.png`, `02-compare.png`, `03-ember-detail.png`, `04-acme-detail.png`, `05-gocart-detail.png`, `06-compare-mobile.png`.
+Скриншоты студии: `docs/pilot/01-project.png`, `02-compare.png`, `03-ember-detail.png`, `04-acme-detail.png`, `05-gocart-detail.png`, `06-compare-mobile.png`. Сводные листы страниц: `07-ember-pages.jpg`, `08-acme-pages.jpg`, `09-gocart-pages.jpg`.
 
 ## Шортлист
 
