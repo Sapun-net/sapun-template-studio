@@ -39,6 +39,19 @@ async function main() {
   await page.goto(URL, { waitUntil: 'networkidle', timeout: 60000 });
   await overviewShot(page, 'viewer-01-overview.png');
 
+  await page.locator('[data-cmp-global-page="catalogue"]').click();
+  await page.waitForTimeout(350);
+  const catalogueCards = await page.locator('.compare-card-media img').evaluateAll((els) => els.map((i) => ({ alt: i.alt, natural: i.naturalWidth })));
+  assert.equal(catalogueCards.length, 3, 'переключение страницы должно обновить все три карточки');
+  assert.ok(catalogueCards.every((i) => /Каталог/.test(i.alt)), 'все три карточки должны показывать каталог');
+  await page.locator('[data-cmp-global-width="390"]').click();
+  await page.waitForTimeout(350);
+  const mobileCards = await page.locator('.compare-card-media img').evaluateAll((els) => els.map((i) => i.naturalWidth));
+  assert.ok(mobileCards.every((w) => w === 390), 'Mobile 390 должен примениться ко всем трём карточкам');
+  await page.locator('[data-cmp-global-page="home"]').click();
+  await page.locator('[data-cmp-global-width="1440"]').click();
+  await page.waitForTimeout(350);
+
   await page.locator('.compare-card-actions [data-viewer-open]').first().click();
   await page.waitForSelector('.viewer');
   assert.equal(await page.locator('.viewer').evaluate((el) => Math.round(el.getBoundingClientRect().width)), 1440);
