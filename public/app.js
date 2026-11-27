@@ -854,6 +854,8 @@ function viewerStep(project, delta) {
   if (!c) return;
   const available = capturedPages(c, S.viewer.width);
   if (!available.includes(S.viewer.page)) S.viewer.page = available.includes('home') ? 'home' : available[0];
+  S.compareView.page = S.viewer.page;
+  saveCompareView(project);
   renderViewer(project);
 }
 
