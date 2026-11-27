@@ -82,13 +82,13 @@ async function captureOne(page, url, width, outPath) {
   return { width, height };
 }
 
-async function captureForCandidate(browser, candidate, { log = () => {} } = {}) {
+async function captureForCandidate(browser, candidate, { log = () => {}, forceStatic = false } = {}) {
   const key = slugify(`${candidate.source}-${candidate.source_key}`, 'candidate');
   const dir = ensureDir(path.join(MEDIA_DIR, key));
   const shots = [];
   let preview = null;
   const localPreview = String(candidate.raw?.local_preview_url || '').trim();
-  let baseUrl = localPreview || candidate.demo_url;
+  let baseUrl = forceStatic ? '' : (localPreview || candidate.demo_url);
   let sourceNote = localPreview ? 'Проверенная локальная сборка (local preview)' : 'Живая демоверсия шаблона';
 
   if (!baseUrl) {
@@ -189,17 +189,18 @@ async function captureForCandidate(browser, candidate, { log = () => {} } = {}) 
   return { shots, error: '' };
 }
 
-export async function captureCandidates(candidateIds, { log = () => {}, onProgress = () => {} } = {}) {
+export async function captureCandidates(candidateIds, { log = () => {}, onProgress = () => {}, forceStatic = false } = {}) {
   const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--disable-dev-shm-usage'] });
   const results = [];
   try {
     for (const cid of candidateIds) {
       const candidate = getCandidate(cid);
       if (!candidate) continue;
-      const res = await captureForCandidate(browser, candidate, { log });
+      const res = await captureForCandidate(browser, candidate, { log, forceStatic });
       saveScreenshots(cid, res.shots);
       const ok = res.shots.filter((s) => s.status === 'captured');
-      if (ok.some((s) => s.width === 1440) && ok.some((s) => s.width === 390)) {
+      const homeReady = ok.some((s) => s.page === 'home' && s.width === 1440) && ok.some((s) => s.page === 'home' && s.width === 390);
+      if (homeReady) {
         setCandidateStatus(cid, 'VISUAL_VERIFIED');
       }
       results.push({ candidateId: cid, name: candidate.name, captured: ok.length, error: res.error || '' });

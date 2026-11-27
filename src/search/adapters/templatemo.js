@@ -1,6 +1,7 @@
 import * as cheerio from 'cheerio';
 import { fetchText, normalizeUrl, stripTags } from '../../util.js';
 import { scoreCandidate } from '../../brief.js';
+import { checkPreviewUrl } from '../../preview.js';
 
 const BASE = 'https://templatemo.com';
 
@@ -99,13 +100,15 @@ export const templatemoAdapter = {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const d = parseDetail(res.text, url);
         const verifiedLicense = /free to download/i.test(d.licenseParagraph) && /commercial/i.test(d.licenseParagraph);
+        const demoUrl = d.live_url ? normalizeUrl(d.live_url) : '';
+        const demoChecked = demoUrl ? await checkPreviewUrl(demoUrl, { timeout: 10000 }) : { ok: false, reason: 'Живая демоверсия не указана' };
         const candidate = {
           source: 'templatemo',
           source_key: href.replace(/^\//, ''),
           name: d.name,
           description: d.description || `${d.name} — бесплатный HTML/CSS шаблон TemplateMo.`,
           repo_url: '',
-          demo_url: d.live_url ? normalizeUrl(d.live_url) : '',
+          demo_url: demoUrl,
           download_url: d.download_url,
           license: verifiedLicense ? 'TemplateMo Free License (коммерческое использование разрешено)' : 'TemplateMo — требует проверки',
           license_url: url,
@@ -122,7 +125,7 @@ export const templatemoAdapter = {
           pinned_commit: '',
           version_pin: 'pending:sha256-of-download',
           image: d.image,
-          raw: { detail_url: url, license_paragraph: d.licenseParagraph, page_count_note: d.page_count_note, verified_at: new Date().toISOString() },
+          raw: { detail_url: url, license_paragraph: d.licenseParagraph, page_count_note: d.page_count_note, verified_at: new Date().toISOString(), demo_verified: Boolean(demoChecked.ok), demo_note: demoChecked.ok ? '' : demoChecked.reason || '' },
         };
         const briefFeatures = (brief.features || []).map((f) => f.key);
         const featurePages = { catalogue: 'catalogue', product_page: 'product', product_cards: 'catalogue', contact: 'contact', about: 'about' };
@@ -134,7 +137,7 @@ export const templatemoAdapter = {
           return `${label}: не заявлено в бесплатной версии — реализовать самостоятельно`;
         });
         candidate.score = scoreCandidate(candidate, brief);
-        candidate.status = verifiedLicense && candidate.demo_url ? 'CODE_LICENSE_VERIFIED' : (candidate.demo_url ? 'DISCOVERED' : 'BLOCKED');
+        candidate.status = verifiedLicense ? 'CODE_LICENSE_VERIFIED' : (candidate.demo_url ? 'DISCOVERED' : 'BLOCKED');
         return candidate;
       } catch (err) {
         errors.push(`TemplateMo ${href}: ${err.message}`);

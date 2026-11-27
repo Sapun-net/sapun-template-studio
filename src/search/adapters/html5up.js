@@ -68,7 +68,7 @@ export const html5upAdapter = {
           tags: ['html5', 'responsive', 'landing'],
           pinned_commit: '',
           version_pin: 'pending:sha256-of-download',
-          raw: { detail_url: entry.demo, nav_text: navText.slice(0, 300), verified_at: new Date().toISOString() },
+          raw: { detail_url: entry.demo, nav_text: navText.slice(0, 300), verified_at: new Date().toISOString(), demo_verified: true, demo_note: '' },
         };
         const briefFeatures = (brief.features || []).map((f) => f.key);
         const featurePages = { catalogue: 'catalogue', product_page: 'product', product_cards: 'catalogue', contact: 'contact', about: 'about' };

@@ -7,10 +7,11 @@ import { parseBrief } from './brief.js';
 import {
   createProject, listProjects, getProject, updateProject, upsertCandidates, getCandidate,
   saveSelection, saveLock, saveBuild, getBuild, saveReview, createRun, appendRunLog, finishRun,
-  getSelection, exportBundle, getDb, pruneCandidates, setCandidatePreview,
+  getSelection, exportBundle, getDb, pruneCandidates, setCandidatePreview, updateCandidate,
 } from './db.js';
 import { runSearch, ADAPTERS } from './search/index.js';
 import { captureCandidates } from './screenshots.js';
+import { resolveCandidatePreview } from './preview.js';
 import { buildLockMarkdown } from './lock.js';
 import { buildWorkspace } from './builder.js';
 import { runFidelityReview } from './fidelity.js';
@@ -211,12 +212,57 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
+      const prepareMatch = rest.match(/^\/candidates\/([^/]+)\/prepare$/);
+      if (prepareMatch && req.method === 'POST') {
+        const cid = prepareMatch[1];
+        const candidate = getCandidate(cid);
+        if (!candidate || candidate.project_id !== projectId) { json(res, 404, { error: 'Кандидат не найден в проекте' }); return; }
+        const job = startJob('prepare', `Подготовка просмотра: ${candidate.name}`, async (log) => {
+          log(`Проверяю безопасный способ просмотра: ${candidate.name}`);
+          const source = await resolveCandidatePreview(candidate, { log });
+          const raw = {
+            ...(candidate.raw || {}),
+            preview_checked_at: nowIso(),
+            preview_status: source.ok ? source.kind : (source.staticFallback ? 'static_fallback' : 'blocked'),
+            preview_note: source.reason || '',
+          };
+          if (source.ok) {
+            raw.demo_verified = source.kind === 'demo';
+            raw.demo_note = '';
+            raw.preview_url = source.url;
+            if (source.kind === 'local') raw.local_preview_checked_at = nowIso();
+            if (source.kind === 'demo' && source.url && source.url !== candidate.demo_url) raw.original_demo_url = candidate.demo_url;
+          } else {
+            raw.preview_url = '';
+            raw.demo_verified = false;
+            raw.demo_note = source.reason || 'Демо не подтверждено';
+          }
+          const fields = { raw_json: JSON.stringify(raw) };
+          if (source.ok && source.kind === 'demo' && source.url) fields.demo_url = source.url;
+          updateCandidate(cid, fields);
+          if (!source.ok && !source.staticFallback) throw new Error(source.reason || 'Для этого кандидата нужна локальная сборка');
+          log(source.staticFallback ? 'Публичное демо не принято; запускаю безопасную локальную статическую сборку' : `Источник просмотра принят: ${source.url}`);
+          const results = await captureCandidates([cid], { log, forceStatic: Boolean(source.staticFallback) });
+          log('prepare', `Готово снимков: ${results.reduce((sum, r) => sum + r.captured, 0)}`);
+          return { results, preview: source, project: getProject(projectId) };
+        });
+        json(res, 202, { jobId: job.id });
+        return;
+      }
+
       if (rest === '/screenshots' && req.method === 'POST') {
         const body = await readBody(req);
         let ids = Array.isArray(body.candidateIds) ? body.candidateIds : [];
         if (body.all) ids = project.candidates.map((c) => c.id);
         ids = [...new Set(ids)].filter((cid) => project.candidates.some((c) => c.id === cid));
         if (!ids.length) { json(res, 400, { error: 'Выберите хотя бы один шаблон' }); return; }
+        const unchecked = ids
+          .map((cid) => getCandidate(cid))
+          .filter((c) => c && !String(c.raw?.local_preview_url || '').trim() && c.demo_url && c.raw?.demo_verified !== true);
+        if (unchecked.length) {
+          json(res, 409, { error: `Сначала проверьте демо через «Подготовить просмотр»: ${unchecked.map((c) => c.name).join(', ')}` });
+          return;
+        }
         const job = startJob('screenshots', `Снимки шаблонов: ${ids.length}`, async (log) => {
           const results = await captureCandidates(ids, { log });
           log('screenshots', `Готово: ${results.reduce((s, r) => s + r.captured, 0)} снимков`);

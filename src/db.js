@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import { DATA_DIR, ensureDir, id, nowIso } from './util.js';
+import { describeCandidatePreview } from './preview.js';
 
 let db;
 
@@ -261,6 +262,7 @@ export function getCandidates(projectId) {
   return rows.map((r) => {
     const c = hydrateCandidate(r);
     c.screenshots = getScreenshots(c.id);
+    c.preview = describeCandidatePreview(c);
     return c;
   });
 }
@@ -270,6 +272,7 @@ export function getCandidate(cid) {
   if (!row) return null;
   const c = hydrateCandidate(row);
   c.screenshots = getScreenshots(c.id);
+  c.preview = describeCandidatePreview(c);
   return c;
 }
 
@@ -296,7 +299,7 @@ export function setCandidateStatus(cid, status) {
 export function setCandidatePreview(cid, url, targets = null) {
   const c = getCandidate(cid);
   if (!c) return null;
-  const raw = { ...(c.raw || {}), local_preview_url: url || '', local_preview_set_at: nowIso() };
+  const raw = { ...(c.raw || {}), local_preview_url: url || '', local_preview_set_at: nowIso(), local_preview_checked_at: nowIso() };
   if (targets && typeof targets === 'object') raw.target_pages = targets;
   return updateCandidate(cid, { raw_json: JSON.stringify(raw) });
 }

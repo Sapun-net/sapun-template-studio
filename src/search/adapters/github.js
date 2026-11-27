@@ -1,5 +1,6 @@
 import { fetchJson, fetchText, execFileP, normalizeUrl } from '../../util.js';
 import { scoreCandidate } from '../../brief.js';
+import { checkPreviewUrl } from '../../preview.js';
 
 const PERMISSIVE = new Set(['mit', 'apache-2.0', 'bsd-2-clause', 'bsd-3-clause', 'isc', 'unlicense', 'cc0-1.0', '0bsd', 'wtfpl', 'zlib', 'bsl-1.0']);
 const WEAK = new Set(['mpl-2.0', 'lgpl-2.1', 'lgpl-3.0', 'epl-2.0', 'cc-by-4.0', 'cc-by-3.0', 'cc-by-sa-4.0']);
@@ -94,19 +95,8 @@ function extractDemoFromReadme(readme) {
 
 async function verifyDemo(url) {
   if (!url) return { url: '', ok: false, reason: 'no demo URL' };
-  try {
-    const host = new URL(url).hostname.replace(/^www\./, '');
-    if (/^(x|twitter|facebook|instagram|youtube|linkedin|discord|t\.me|medium|dev\.to)\./i.test(host)) {
-      return { url, ok: false, reason: 'ссылка ведёт на соцсеть, а не на демоверсию' };
-    }
-  } catch { return { url, ok: false, reason: 'некорректный URL' }; }
-  try {
-    const res = await fetchText(url, { timeout: 15000 });
-    const ok = res.ok && /text\/html/i.test(res.headers.get('content-type') || 'text/html') && res.text.length > 400;
-    return { url: res.url || url, ok, reason: ok ? '' : `HTTP ${res.status} or non-HTML response` };
-  } catch (err) {
-    return { url, ok: false, reason: err.message };
-  }
+  const checked = await checkPreviewUrl(url, { timeout: 15000 });
+  return { url: checked.ok ? checked.url : url, ok: Boolean(checked.ok), reason: checked.reason || '' };
 }
 
 async function mapLimit(items, limit, fn) {

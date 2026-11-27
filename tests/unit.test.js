@@ -11,6 +11,7 @@ const { parseBrief, scoreCandidate } = await import('../src/brief.js');
 const db = await import('../src/db.js');
 const { buildLockMarkdown } = await import('../src/lock.js');
 const { classifyLicense } = await import('../src/search/adapters/github.js');
+const { describeCandidatePreview, isStaticStack } = await import('../src/preview.js');
 const { runSearch } = await import('../src/search/index.js');
 const { extractArchive } = await import('../src/archive.js');
 
@@ -95,6 +96,31 @@ test('db: проект, кандидаты, снимки, утверждение
   assert.equal(bundle.selection.candidate_name, 'Demo Shop');
   assert.ok(bundle.lock.includes('TEMPLATE LOCK'));
   assert.equal(bundle.candidates.length, 1);
+});
+
+test('preview: главная готова только при наличии desktop и mobile снимков', () => {
+  const c = {
+    name: 'Demo', stack: 'Next.js', demo_url: 'https://example.com', raw: { demo_verified: true },
+    screenshots: [
+      { page: 'home', width: 1440, status: 'captured', path: 'home-1440.jpg' },
+      { page: 'home', width: 390, status: 'captured', path: 'home-390.jpg' },
+      { page: 'catalogue', width: 1440, status: 'captured', path: 'catalogue-1440.jpg' },
+    ],
+  };
+  const ready = describeCandidatePreview(c);
+  assert.equal(ready.ready, true);
+  assert.equal(ready.site_url, 'https://example.com');
+  assert.equal(ready.captured_count, 2);
+
+  const noMobile = describeCandidatePreview({ ...c, screenshots: c.screenshots.slice(0, 1) });
+  assert.equal(noMobile.ready, false);
+  assert.equal(noMobile.kind, 'demo_pending');
+
+  const noDemo = describeCandidatePreview({ name: 'QuickCart', stack: 'Next.js', demo_url: '', raw: {}, screenshots: [] });
+  assert.equal(noDemo.ready, false);
+  assert.equal(noDemo.kind, 'needs_local_build');
+  assert.equal(isStaticStack('Static HTML + Bootstrap'), true);
+  assert.equal(isStaticStack('PHP + Bootstrap'), false);
 });
 
 test('archive: отклоняет path traversal', async () => {

@@ -201,6 +201,34 @@ button.chip:hover { border-color: var(--accent); color: var(--accent-dark); }
 .toolbar { display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 16px; }
 .toolbar .chip-row { align-items: center; }
 .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 16px; }
+.gallery-section { margin-top: 8px; }
+.gallery-section-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin: 0 0 14px; }
+.gallery-section-head h2 { font-size: 25px; display: flex; align-items: center; gap: 9px; }
+.gallery-section-head p { margin: 6px 0 0; max-width: 720px; }
+.gallery-section-head > .hint { text-align: right; white-space: nowrap; }
+.secondary-gallery { margin-top: 30px; border-top: 1px solid var(--line-strong); padding-top: 18px; }
+.secondary-gallery > summary { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; cursor: pointer; list-style: none; padding: 2px 0 10px; }
+.secondary-gallery > summary::-webkit-details-marker { display: none; }
+.secondary-gallery > summary > span:first-child { font-family: var(--serif); font-size: 21px; display: inline-flex; align-items: center; gap: 8px; }
+.secondary-gallery > summary::after { content: 'Раскрыть ↓'; font-family: var(--mono); font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.secondary-gallery[open] > summary::after { content: 'Свернуть ↑'; }
+.secondary-note { margin: 0 0 14px; max-width: 760px; }
+.gallery.secondary { margin-top: 16px; }
+.tcard.is-secondary .tcard-body h3 { font-size: 17px; }
+.tcard-media.is-secondary { aspect-ratio: 16 / 9; }
+.tcard-media.is-secondary img { object-fit: cover; object-position: top center; filter: saturate(0.9); }
+.tcard-state { margin: 0; color: var(--danger); font-size: 11.5px; line-height: 1.4; }
+.tcard-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+.tcard-actions .btn { padding: 6px 9px; font-size: 11.5px; }
+.tcard-media { border: 0; padding: 0; width: 100%; text-align: left; display: block; font: inherit; }
+.tcard-media.is-empty { cursor: pointer; }
+.preview-state { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; padding: 11px 13px; margin-bottom: 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+.preview-state > div { display: flex; flex-direction: column; gap: 3px; }
+.preview-state strong { font-size: 13px; }
+.preview-state span { color: var(--muted); font-size: 12px; line-height: 1.4; }
+.preview-state.is-ready { border-color: #cdd5c1; background: var(--olive-soft); }
+.preview-state.is-pending { border-color: #e7d2a8; background: #fbf4e5; }
+
 .tcard {
   display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line);
   border-radius: var(--radius); overflow: hidden; transition: border-color 0.15s ease, box-shadow 0.15s ease;
@@ -375,6 +403,9 @@ body.viewer-open { overflow: hidden; }
   .doc { padding: 20px 16px; }
   .doc pre { max-width: 100%; }
   .build-grid, .brief-grid { grid-template-columns: minmax(0, 1fr); }
+  .gallery-section-head { flex-direction: column; align-items: flex-start; }
+  .gallery-section-head > .hint { text-align: left; white-space: normal; }
+  .secondary-gallery > summary { flex-wrap: wrap; }
   .compare-grid { grid-template-columns: 1fr; overflow-x: visible; }
   .compare-intro { flex-direction: column; }
   .compare-title { font-size: 24px; }

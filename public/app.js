@@ -94,6 +94,56 @@ function pagesOf(c) {
   return [...new Set([...(c.pages || []), ...captured])].filter((p) => PAGE_LABEL[p] || p === 'home');
 }
 
+const SHORTLIST_KEYS = new Set([
+  'thefrontkit/nextjs-ecommerce-starter',
+  'Blazity/enterprise-commerce',
+  'GreatStackDev/gocart',
+]);
+
+function isShortlist(c) {
+  return SHORTLIST_KEYS.has(c.source_key);
+}
+
+function previewOf(c) {
+  if (c.preview) return c.preview;
+  const has = (page, width) => shotFor(c, page, width);
+  const ready = Boolean(has('home', 1440) && has('home', 390));
+  const local = String(c.raw?.local_preview_url || '').trim();
+  const demo = c.raw?.demo_verified === true && c.demo_url ? c.demo_url : '';
+  return {
+    ready,
+    kind: ready ? 'ready' : local ? 'local_pending' : demo ? 'demo_pending' : c.demo_url ? 'demo_unverified' : 'source_only',
+    label: ready ? 'Готов к просмотру' : local ? 'Локальная сборка' : demo ? 'Демо проверено' : c.demo_url ? 'Демо не проверено' : 'Только исходники',
+    reason: ready ? 'Есть реальные снимки главной 1440 и 390.' : local ? 'Нужны снимки локальной сборки.' : c.demo_url ? 'Ссылка на демо ещё не проверена.' : 'Нет подтверждённого демо.',
+    site_url: demo || (ready && local ? local : ''),
+    site_label: local ? 'Открыть локальную сборку' : 'Открыть сайт',
+    captured_pages: capturedPages(c),
+    captured_count: capturedPages(c).length,
+    captured_shots: (c.screenshots || []).filter((s) => s.status === 'captured' && s.path).length,
+    declared_pages: c.pages || [],
+    local_preview_url: local,
+  };
+}
+
+function siteUrl(c) {
+  return previewOf(c).site_url || '';
+}
+
+function sourceUrl(c) {
+  return c.repo_url || previewOf(c).template_url || c.download_url || '';
+}
+
+function sourceLabel(c) {
+  if (c.repo_url) return 'Исходный код ↗';
+  if (previewOf(c).template_url) return 'Страница шаблона ↗';
+  if (c.download_url) return 'Скачать исходники ↗';
+  return '';
+}
+
+function readyCandidates(project) {
+  return (project.candidates || []).filter((c) => previewOf(c).ready);
+}
+
 /* ---------------- Markdown ---------------- */
 function inlineMd(text) {
   return text
@@ -400,29 +450,39 @@ async function startSearch(project) {
 /* ---------------- Templates ---------------- */
 function renderTemplates(project) {
   const allCands = [...(project.candidates || [])].sort((a, b) => {
-    const av = shotFor(a, 'home', 1440) ? 1 : 0;
-    const bv = shotFor(b, 'home', 1440) ? 1 : 0;
-    return bv - av || (b.score || 0) - (a.score || 0);
+    const ap = previewOf(a);
+    const bp = previewOf(b);
+    return (bp.ready ? 1 : 0) - (ap.ready ? 1 : 0)
+      || (isShortlist(b) ? 1 : 0) - (isShortlist(a) ? 1 : 0)
+      || (b.score || 0) - (a.score || 0);
   });
   const f = S.filters;
-  const cands = allCands.filter((c) => {
+  const filtered = allCands.filter((c) => {
     if (f.license !== 'all' && c.license_class !== f.license) return false;
-    if (f.demo === 'yes' && !c.demo_url) return false;
+    if (f.demo === 'ready' && !previewOf(c).ready) return false;
     if (f.source !== 'all' && c.source !== f.source) return false;
     return true;
   });
+  const readyAll = allCands.filter((c) => previewOf(c).ready);
+  const ready = filtered.filter((c) => previewOf(c).ready);
+  const rest = filtered.filter((c) => !previewOf(c).ready);
+  const readyIds = ready.map((c) => c.id);
+  const readySet = new Set(readyAll.map((c) => c.id));
+  if (S.compare.some((id) => !readySet.has(id))) {
+    S.compare = S.compare.filter((id) => readySet.has(id));
+    localStorage.setItem(`studio-compare-${project.id}`, JSON.stringify(S.compare));
+  }
   const sources = [...new Set(allCands.map((c) => c.source))];
   const body = `
     <div class="toolbar">
       <div class="chip-row">
-        <span class="badge">${allCands.length} кандидатов</span>
-        <span class="badge ok">${allCands.filter((c) => c.license_class === 'permissive').length} permissive</span>
-        <span class="badge">${allCands.filter((c) => shotFor(c, 'home', 1440)).length} со снимками</span>
+        <span class="badge ok">${readyAll.length} можно смотреть</span>
+        <span class="badge">${allCands.length - readyAll.length} остальных</span>
+        <span class="badge">${allCands.length} найдено</span>
         <span class="badge accent">${allCands.filter((c) => c.status === 'OWNER_APPROVED').length} утверждён</span>
       </div>
       <div class="chip-row">
         <button class="btn btn-ghost btn-sm" id="search-again">Искать заново</button>
-        <button class="btn btn-ghost btn-sm" id="capture-missing">Снять снимки для всех</button>
         <button class="btn btn-accent btn-sm" id="compare-selected" ${S.compare.length < 2 ? 'disabled' : ''}>Сравнить ${S.compare.length || ''} →</button>
       </div>
     </div>
@@ -436,17 +496,30 @@ function renderTemplates(project) {
         </select>
         <select class="input" id="filter-demo" style="width:auto;padding:6px 9px;font-size:12px">
           <option value="all">Все варианты</option>
-          <option value="yes" ${f.demo === 'yes' ? 'selected' : ''}>Только с живым демо</option>
+          <option value="ready" ${f.demo === 'ready' ? 'selected' : ''}>Только готовые к просмотру</option>
         </select>
         <select class="input" id="filter-source" style="width:auto;padding:6px 9px;font-size:12px">
           <option value="all">Все каталоги</option>
           ${sources.map((s) => `<option value="${esc(s)}" ${f.source === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}
         </select>
       </div>
-      <p class="hint">${cands.length} из ${allCands.length} показано</p>
+      <p class="hint">${filtered.length} из ${allCands.length} показано</p>
     </div>
     <div id="job-panel"></div>
-    ${allCands.length ? (cands.length ? `<div class="gallery" id="gallery">${cands.map(cardHtml).join('')}</div>` : emptyState('Ничего не найдено по фильтрам', 'Сбросьте фильтры или выполните новый поиск.', '<button class="btn btn-ghost" id="reset-filters">Сбросить фильтры</button>')) : emptyState('Шаблонов пока нет', 'Запустите поиск: студия обойдёт реальные внешние источники и сохранит результаты.', '<button class="btn btn-accent" id="empty-search">Искать шаблоны</button>')}
+    ${!allCands.length ? emptyState('Шаблонов пока нет', 'Запустите поиск: студия обойдёт реальные внешние источники и сохранит результаты.', '<button class="btn btn-accent" id="empty-search">Искать шаблоны</button>') : !filtered.length ? emptyState('Ничего не найдено по фильтрам', 'Сбросьте фильтры или выполните новый поиск.', '<button class="btn btn-ghost" id="reset-filters">Сбросить фильтры</button>') : `
+      <section class="gallery-section" id="ready-gallery">
+        <div class="gallery-section-head">
+          <div><h2>Смотреть дизайны <span class="badge ok">${ready.length}</span></h2><p class="hint">Только реальные снимки главной страницы на desktop 1440 и mobile 390. Нажмите «Смотреть дизайн», чтобы открыть полноэкранный просмотр.</p></div>
+          <span class="hint">Финалистов KTM: ${ready.filter(isShortlist).length} · дополнительно: ${ready.length - ready.filter(isShortlist).length}</span>
+        </div>
+        ${ready.length ? `<div class="gallery" id="gallery">${ready.map((c) => cardHtml(c, { ready: true, viewerIds: readyIds })).join('')}</div>` : emptyState('Нет готовых к просмотру по фильтрам', 'Сбросьте фильтры или подготовьте просмотр для кандидатов из раздела ниже.', '<button class="btn btn-ghost" id="reset-filters-ready">Сбросить фильтры</button>')}
+      </section>
+      ${rest.length ? `<details class="secondary-gallery" id="secondary-gallery">
+        <summary><span>Остальные найденные <span class="badge">${rest.length}</span></span><span class="hint">Технические кандидаты: нужны демо или локальная сборка</span></summary>
+        <p class="hint secondary-note">Эти варианты сохранены в проекте, но у них нет готового просмотра главной 1440/390. «Подготовить просмотр» объяснит, что требуется, и не будет выдавать список файлов GitHub за работающие страницы.</p>
+        <div class="gallery secondary">${rest.map((c) => cardHtml(c, { ready: false })).join('')}</div>
+      </details>` : ''}
+    `}
   `;
   renderShell(project, 'templates', body);
   renderLastRun(project);
@@ -455,9 +528,9 @@ function renderTemplates(project) {
   $('#filter-demo')?.addEventListener('change', (e) => { S.filters.demo = e.target.value; renderTemplates(project); });
   $('#filter-source')?.addEventListener('change', (e) => { S.filters.source = e.target.value; renderTemplates(project); });
   $('#reset-filters')?.addEventListener('click', () => { S.filters = { license: 'all', demo: 'all', source: 'all' }; renderTemplates(project); });
+  $('#reset-filters-ready')?.addEventListener('click', () => { S.filters = { license: 'all', demo: 'all', source: 'all' }; renderTemplates(project); });
   $('#search-again')?.addEventListener('click', () => startSearch(project));
   $('#empty-search')?.addEventListener('click', () => startSearch(project));
-  $('#capture-missing')?.addEventListener('click', () => captureAll(project, allCands.filter((c) => !shotFor(c, 'home', 1440)).map((c) => c.id)));
   $('#compare-selected')?.addEventListener('click', () => {
     if (S.compare.length < 2) { toast('Выберите минимум два шаблона', true); return; }
     location.hash = `#/p/${project.id}/compare`;
@@ -480,10 +553,17 @@ function renderTemplates(project) {
   document.querySelectorAll('[data-detail]').forEach((el) => {
     el.addEventListener('click', () => openDetail(project, el.dataset.detail));
   });
-  document.querySelectorAll('[data-capture]').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
+  document.querySelectorAll('[data-prepare]').forEach((el) => {
+    el.addEventListener('click', (e) => {
       e.stopPropagation();
-      captureAll(project, [btn.dataset.capture]);
+      openDetail(project, el.dataset.prepare);
+    });
+  });
+  document.querySelectorAll('[data-viewer-open]').forEach((b) => {
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const index = Math.max(0, readyIds.indexOf(b.dataset.viewerOpen));
+      openViewer(project, readyIds, index, { page: S.compareView.page, width: S.compareView.width });
     });
   });
 }
@@ -495,23 +575,50 @@ function updateCompareButton() {
   btn.textContent = `Сравнить ${S.compare.length || ''} →`;
 }
 
-function cardHtml(c) {
-  const shot = shotFor(c, 'home', 1440);
+function cardHtml(c, { ready = false } = {}) {
+  const p = previewOf(c);
+  const shot = shotFor(c, 'home', 1440) || shotFor(c, 'home', 390);
   const selected = S.compare.includes(c.id);
+  const shortlist = isShortlist(c);
+  const site = p.site_url;
+  const source = sourceUrl(c);
+  const media = shot
+    ? (ready
+      ? `<button class="tcard-media" data-viewer-open="${esc(c.id)}" aria-label="Посмотреть ${esc(c.name)} крупно">
+           <img src="${mediaUrl(shot.path)}" alt="${esc(c.name)} — реальный снимок главной" loading="lazy">
+           <span class="badge ok">${esc(p.label)}</span>
+           <span class="score">${c.score ?? 0}</span>
+         </button>`
+      : `<div class="tcard-media is-secondary" data-detail="${esc(c.id)}">
+           <img src="${mediaUrl(shot.path)}" alt="${esc(c.name)} — неполный снимок" loading="lazy">
+           <span class="badge warn">${esc(p.label)}</span>
+           <span class="score">${c.score ?? 0}</span>
+         </div>`)
+    : `<div class="tcard-media is-empty" data-detail="${esc(c.id)}">
+         <div class="no-shot"><strong>${esc(p.label)}</strong><span>${esc(p.reason)}</span><span class="badge warn">нет готового просмотра</span></div>
+         <span class="score">${c.score ?? 0}</span>
+       </div>`;
   return `
-    <article class="tcard">
-      <div class="tcard-media" data-detail="${esc(c.id)}">
-        ${shot ? `<img src="${mediaUrl(shot.path)}" alt="${esc(c.name)} — оригинальный превью" loading="lazy">` : `<div class="no-shot"><strong>Реальных снимков нет</strong><span>${esc(c.demo_url ? 'Демо найдено, снимок ещё не снят' : 'Публичная демоверсия не подтверждена')}</span><button class="btn btn-sm btn-ghost" data-capture="${esc(c.id)}">Снять снимки</button></div>`}
-        <span class="badge ${c.status === 'OWNER_APPROVED' ? 'accent' : shot ? 'ok' : 'warn'}">${esc(STATUS_LABEL[c.status] || c.status)}</span>
-        <span class="score">${c.score ?? 0}</span>
-      </div>
+    <article class="tcard ${ready ? '' : 'is-secondary'}">
+      ${media}
       <div class="tcard-body">
         <div class="tcard-source">${esc(c.source)} · ${esc(c.stack || 'stack?')}</div>
         <h3 data-detail="${esc(c.id)}" style="cursor:pointer">${esc(c.name)}</h3>
         <p class="tcard-desc">${esc(c.description || 'Описание отсутствует')}</p>
-        <div class="tcard-meta">${licenseBadge(c)}<span class="badge">${(c.pages || []).length} стр.</span>${c.stars ? `<span class="badge">★ ${c.stars}</span>` : ''}</div>
+        <div class="tcard-meta">
+          ${licenseBadge(c)}
+          ${shortlist ? '<span class="badge accent">Финалист KTM</span>' : ''}
+          ${ready ? `<span class="badge ok">${p.captured_shots} снимков · ${p.captured_count} стр.</span>` : `<span class="badge">Исходники: ${p.declared_pages.length} стр. · не проверено</span>`}
+          ${c.stars ? `<span class="badge">★ ${c.stars}</span>` : ''}
+        </div>
+        ${ready ? '' : `<p class="tcard-state">${esc(p.reason)}</p>`}
+        <div class="tcard-actions">
+          ${ready ? `<button class="btn btn-accent btn-sm" data-viewer-open="${esc(c.id)}">Смотреть дизайн</button>` : `<button class="btn btn-accent btn-sm" data-prepare="${esc(c.id)}">Подготовить просмотр</button>`}
+          ${site ? `<a class="btn btn-ghost btn-sm" href="${esc(site)}" target="_blank" rel="noreferrer">${esc(p.site_label)} ↗</a>` : ''}
+          ${source ? `<a class="btn btn-ghost btn-sm" href="${esc(source)}" target="_blank" rel="noreferrer">${esc(sourceLabel(c))}</a>` : ''}
+        </div>
         <div class="tcard-foot">
-          <label class="tcard-check"><input type="checkbox" data-compare="${esc(c.id)}" ${selected ? 'checked' : ''}> в сравнение</label>
+          ${ready ? `<label class="tcard-check"><input type="checkbox" data-compare="${esc(c.id)}" ${selected ? 'checked' : ''}> в сравнение</label>` : `<span class="hint">${esc(p.label)}</span>`}
           <button class="btn btn-sm btn-ghost" data-detail="${esc(c.id)}">Подробнее</button>
         </div>
       </div>
@@ -538,17 +645,52 @@ async function captureAll(project, ids) {
   } catch (err) { toast(err.message, true); }
 }
 
+async function preparePreview(project, candidate) {
+  const panel = document.querySelector('#modal-job-panel') || $('#job-panel');
+  if (panel) panel.innerHTML = '<div class="job-panel"><div class="job-head"><strong>Проверяю безопасный просмотр…</strong><span class="badge">running</span></div><div class="job-log" id="job-log"></div><div class="progress-bar"><i></i></div></div>';
+  const modalOpen = Boolean($('#modal-root')?.innerHTML);
+  try {
+    const { jobId } = await api(`/api/projects/${project.id}/candidates/${candidate.id}/prepare`, { method: 'POST' });
+    await pollJob(jobId, {
+      onLog: (job) => {
+        const log = document.querySelector('#modal-job-panel #job-log') || document.querySelector('#job-panel #job-log');
+        if (log) log.innerHTML = job.log.slice(-40).map((l) => `<div><span class="t">${new Date(l.at).toLocaleTimeString('ru-RU')}</span>${esc(l.message)}</div>`).join('');
+      },
+      onDone: async (job) => {
+        await refreshProject(project.id);
+        toast('Просмотр подготовлен');
+        if (modalOpen) openDetail(S.project, candidate.id);
+        else renderTemplates(S.project);
+        return job;
+      },
+    });
+  } catch (err) {
+    toast(err.message, true);
+    await refreshProject(project.id).catch(() => {});
+    if (modalOpen) openDetail(S.project, candidate.id);
+    else renderTemplates(S.project);
+  }
+}
+
 /* ---------------- Detail modal ---------------- */
 function openDetail(project, candidateId) {
   const c = project.candidates.find((x) => x.id === candidateId);
   if (!c) return;
+  const p = previewOf(c);
+  const pages = p.captured_pages.length ? p.captured_pages : ['home'];
   S.detail = { id: c.id, page: 'home', width: 1440 };
-  const pages = pagesOf(c);
+  const onSite = p.site_url ? `<a class="btn btn-ghost btn-sm" href="${esc(p.site_url)}" target="_blank" rel="noreferrer">${esc(p.site_label)} ↗</a>` : '';
+  const source = sourceUrl(c);
+  const sourceLink = source ? `<a class="btn btn-ghost btn-sm" href="${esc(source)}" target="_blank" rel="noreferrer">${esc(sourceLabel(c))}</a>` : '';
   const body = `
+    <div class="preview-state ${p.ready ? 'is-ready' : 'is-pending'}">
+      <div><strong>${esc(p.label)}</strong><span>${esc(p.reason)}</span></div>
+      <span class="badge ${p.ready ? 'ok' : 'warn'}">${p.ready ? 'главная 1440 + 390' : 'нужен просмотр'}</span>
+    </div>
     <div class="detail-top">
       <div>
         <div class="shot-tabs" id="detail-tabs">
-          ${pages.map((p) => `<button class="chip" data-page="${esc(p)}" style="${p === 'home' ? 'background:var(--ink);color:#fff;border-color:var(--ink)' : ''}">${esc(PAGE_LABEL[p] || p)}</button>`).join('')}
+          ${pages.map((page) => `<button class="chip" data-page="${esc(page)}" style="${page === 'home' ? 'background:var(--ink);color:#fff;border-color:var(--ink)' : ''}">${esc(PAGE_LABEL[page] || page)}</button>`).join('')}
           <span style="flex:1"></span>
           <button class="chip" data-width="1440" style="background:var(--ink);color:#fff;border-color:var(--ink)">Desktop 1440</button>
           <button class="chip" data-width="390">Mobile 390</button>
@@ -560,12 +702,14 @@ function openDetail(project, candidateId) {
           <tr><th>Источник</th><td>${esc(c.source)}</td></tr>
           <tr><th>Лицензия</th><td>${licenseBadge(c)}<div class="hint" style="margin-top:5px">${esc(c.license_note || '')}</div></td></tr>
           <tr><th>Стек</th><td>${esc(c.stack || '—')}</td></tr>
-          <tr><th>Страницы</th><td>${(c.pages || []).map((p) => `<span class="badge">${esc(PAGE_LABEL[p] || p)}</span>`).join(' ') || '—'}</td></tr>
+          <tr><th>Заявлено в исходниках</th><td>${(c.pages || []).map((page) => `<span class="badge">${esc(PAGE_LABEL[page] || page)}</span>`).join(' ') || '—'} <div class="hint" style="margin-top:5px">Это список файлов/страниц, а не подтверждение работы.</div></td></tr>
+          <tr><th>Реальные экраны</th><td>${p.captured_pages.length ? p.captured_pages.map((page) => `<span class="badge ok">${esc(PAGE_LABEL[page] || page)}</span>`).join(' ') : '<span class="hint">Нет — сначала «Подготовить просмотр»</span>'}</td></tr>
           <tr><th>Score</th><td>${c.score ?? 0} / 100 ${c.stars ? `· ★ ${c.stars}` : ''}</td></tr>
           <tr><th>Статус</th><td>${statusBadge(c.status)}</td></tr>
-          <tr><th>Демо</th><td>${c.demo_url ? `<a href="${esc(c.demo_url)}" target="_blank" rel="noreferrer">Открыть оригинал ↗</a>` : '<span class="hint">Публичная демоверсия не подтверждена</span>'}</td></tr>
-          ${c.raw?.local_preview_url ? `<tr><th>Local preview</th><td><a href="${esc(c.raw.local_preview_url)}" target="_blank" rel="noreferrer">Локальная сборка ↗</a> <span class="hint">(проверена)</span></td></tr>` : ''}
-          ${c.repo_url ? `<tr><th>Исходники</th><td><a href="${esc(c.repo_url)}" target="_blank" rel="noreferrer">${esc(c.repo_url.replace('https://github.com/', ''))} ↗</a></td></tr>` : ''}
+          <tr><th>Демо</th><td>${p.site_url ? `<a href="${esc(p.site_url)}" target="_blank" rel="noreferrer">${esc(p.site_label)} ↗</a>` : `<span class="hint">${esc(p.label)}: ${esc(p.reason)}</span>`}</td></tr>
+          ${p.local_preview_url ? `<tr><th>Local preview</th><td><a href="${esc(p.local_preview_url)}" target="_blank" rel="noreferrer">Локальная сборка ↗</a></td></tr>` : ''}
+          ${c.repo_url ? `<tr><th>Исходный код</th><td><a href="${esc(c.repo_url)}" target="_blank" rel="noreferrer">${esc(c.repo_url.replace('https://github.com/', ''))} ↗</a></td></tr>` : ''}
+          ${!c.repo_url && source ? `<tr><th>Страница шаблона</th><td><a href="${esc(source)}" target="_blank" rel="noreferrer">Открыть источник ↗</a></td></tr>` : ''}
           ${c.download_url ? `<tr><th>Архив</th><td><a href="${esc(c.download_url)}" target="_blank" rel="noreferrer">Скачать бесплатную версию ↗</a></td></tr>` : ''}
           ${c.pinned_commit ? `<tr><th>Commit</th><td><code>${esc(c.pinned_commit.slice(0, 12))}</code></td></tr>` : ''}
         </table>
@@ -574,16 +718,19 @@ function openDetail(project, candidateId) {
       </aside>
     </div>
     <div class="detail-actions">
-      ${c.demo_url ? `<a class="btn btn-ghost btn-sm" href="${esc(c.demo_url)}" target="_blank" rel="noreferrer">Открыть демо ↗</a>` : ''}
-      <button class="btn btn-ghost btn-sm" data-capture-modal="${esc(c.id)}">${shotFor(c, 'home', 1440) ? 'Переснять экраны' : 'Снять экраны'}</button>
+      ${p.ready ? `<button class="btn btn-accent btn-sm" data-viewer-detail="${esc(c.id)}">Смотреть дизайн</button>` : `<button class="btn btn-accent btn-sm" data-prepare-modal="${esc(c.id)}">Подготовить просмотр</button>`}
+      ${onSite}
+      ${sourceLink}
+      ${p.ready ? `<button class="btn btn-ghost btn-sm" data-capture-modal="${esc(c.id)}">Переснять экраны</button>` : ''}
       <span style="flex:1"></span>
-      ${c.status === 'OWNER_APPROVED' ? '<span class="badge accent">Утверждён</span>' : `<button class="btn btn-accent btn-sm" id="open-approve" ${shotFor(c, 'home', 1440) && shotFor(c, 'home', 390) ? '' : 'disabled title="Нужны снимки home 1440 и 390"'}>Утвердить этот шаблон</button>`}
+      ${c.status === 'OWNER_APPROVED' ? '<span class="badge accent">Утверждён</span>' : `<button class="btn btn-accent btn-sm" id="open-approve" ${p.ready ? '' : 'disabled title="Нужны реальные снимки главной 1440 и 390"'}>Утвердить этот шаблон</button>`}
     </div>
     <div class="form-actions" style="margin-top:10px;align-items:center;gap:8px">
-      <span class="hint" style="flex:1 1 100%">Next.js/React без публичного демо: укажите локальный адрес сборки, затем снимите экраны.</span>
-      <input id="local-preview-url" class="input" style="max-width:320px" placeholder="http://127.0.0.1:3100" value="${esc(c.raw?.local_preview_url || '')}">
+      <span class="hint" style="flex:1 1 100%">Next.js/React/Vite без публичного демо: запустите сборку локально, укажите адрес и нажмите «Подготовить просмотр».</span>
+      <input id="local-preview-url" class="input" style="max-width:320px" placeholder="http://127.0.0.1:3100" value="${esc(p.local_preview_url || '')}">
       <button class="btn btn-ghost btn-sm" id="save-local-preview">Проверить и сохранить</button>
     </div>
+    <div id="modal-job-panel"></div>
     <div id="approve-box"></div>
   `;
   const root = $('#modal-root');
@@ -627,6 +774,13 @@ function openDetail(project, candidateId) {
     closeModal();
     await captureAll(project, [c.id]);
   });
+  root.querySelector('[data-viewer-detail]')?.addEventListener('click', () => {
+    const ids = readyCandidates(project).map((x) => x.id);
+    const index = Math.max(0, ids.indexOf(c.id));
+    closeModal();
+    openViewer(project, ids, index, { page: 'home', width: 1440 });
+  });
+  root.querySelector('[data-prepare-modal]')?.addEventListener('click', () => preparePreview(project, c));
   $('#open-approve')?.addEventListener('click', () => openApprove(project, c));
 }
 
@@ -717,14 +871,17 @@ function saveCompareView(project) {
 }
 
 function demoTarget(c) {
-  if (c.demo_url) return { url: c.demo_url, label: 'Открыть демо ↗' };
-  if (c.raw?.local_preview_url) return { url: c.raw.local_preview_url, label: 'Локальная сборка ↗' };
+  const p = previewOf(c);
+  if (p.site_url) return { url: p.site_url, label: `${p.site_label} ↗` };
   return null;
 }
 
 /* ---------------- Compare ---------------- */
 function renderCompare(project) {
-  const ids = S.compare.filter((id) => project.candidates.some((c) => c.id === id));
+  const ids = S.compare.filter((id) => {
+    const c = project.candidates.find((x) => x.id === id);
+    return c && previewOf(c).ready;
+  });
   const cands = ids.map((id) => project.candidates.find((c) => c.id === id)).filter(Boolean);
   const pages = commonCapturedPages(cands);
   if (pages.length && !pages.includes(S.compareView.page)) S.compareView.page = pages.includes('home') ? 'home' : pages[0];
@@ -761,8 +918,9 @@ function renderCompare(project) {
             ['Источник', (c) => esc(c.source)],
             ['Лицензия', (c) => licenseBadge(c)],
             ['Стек', (c) => esc(c.stack || '—')],
-            ['Страницы', (c) => (c.pages || []).map((p) => PAGE_LABEL[p] || p).join(', ') || '—'],
-            ['Снимки', (c) => `${(c.screenshots || []).filter((s) => s.status === 'captured').length} реальных`],
+            ['Заявлено в исходниках', (c) => (c.pages || []).map((p) => PAGE_LABEL[p] || p).join(', ') || '—'],
+            ['Реальные экраны', (c) => previewOf(c).captured_pages.map((p) => PAGE_LABEL[p] || p).join(', ') || '—'],
+            ['Снимки', (c) => `${previewOf(c).captured_shots} шт.`],
             ['Недостающие функции', (c) => `${(c.missing || []).length}`],
             ['Score', (c) => `${c.score ?? 0}/100`],
             ['Статус', (c) => statusBadge(c.status)],
@@ -825,7 +983,7 @@ function compareCard(c, project, page, width, index, ids) {
 }
 
 /* ---------------- Full-screen viewer ---------------- */
-function openViewer(project, ids, index, { page, width } = {}) {
+function openViewer(project, ids, index, { page, width, origin } = {}) {
   const c = project.candidates.find((x) => x.id === ids[index]);
   if (!c) return;
   const available = capturedPages(c, width || S.compareView.width);
@@ -835,6 +993,7 @@ function openViewer(project, ids, index, { page, width } = {}) {
     page: available.includes(page) ? page : (available.includes('home') ? 'home' : available[0]),
     width: width || S.compareView.width,
     zoom: 'fit',
+    origin: origin || (S.view === 'compare' ? 'compare' : 'templates'),
     returnFocus: document.activeElement,
     scrollY: window.scrollY,
   };
@@ -863,11 +1022,15 @@ function closeViewer(project) {
   if (!S.viewer) return;
   const focus = S.viewer.returnFocus;
   const scrollY = S.viewer.scrollY || 0;
+  const origin = S.viewer.origin || 'compare';
   S.viewer = null;
   document.body.classList.remove('viewer-open');
   $('#viewer-root').innerHTML = '';
   document.removeEventListener('keydown', viewerKeys);
-  if (project) renderCompare(project);
+  if (project) {
+    if (origin === 'templates') renderTemplates(project);
+    else renderCompare(project);
+  }
   requestAnimationFrame(() => {
     window.scrollTo(0, scrollY);
     try { focus?.focus?.(); } catch { /* element may be gone */ }

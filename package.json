@@ -13,6 +13,7 @@
     "test": "node --test tests/unit.test.js",
     "test:integration": "node --test tests/integration.test.js",
     "viewer:acceptance": "node tests/viewer-acceptance.mjs",
+    "catalog:acceptance": "node tests/catalog-acceptance.mjs",
     "e2e": "node tests/e2e-acceptance.mjs",
     "smoke": "node tests/e2e-acceptance.mjs"
   },

@@ -57,9 +57,13 @@ export async function runSearch(brief, { log = () => {}, adapters = ADAPTERS } =
     }
   }
 
+  const visualRank = (c) => (c.raw?.demo_verified ? 2 : 0) + (c.demo_url ? 1 : 0);
   const candidates = [...byKey.values()]
     .filter((c) => (c.score || 0) >= 15)
-    .sort((a, b) => (b.score || 0) - (a.score || 0))
+    .sort((a, b) => visualRank(b) - visualRank(a)
+      || (b.pages?.length || 0) - (a.pages?.length || 0)
+      || (b.score || 0) - (a.score || 0)
+      || (b.stars || 0) - (a.stars || 0))
     .slice(0, 36);
 
   log('search', `Итог: ${candidates.length} уникальных кандидатов из ${all.length} результатов за ${((Date.now() - started) / 1000).toFixed(1)} с`);
