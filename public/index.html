@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SAPUN Site Studio</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div id="app">
+    <aside class="sidebar">
+      <a class="wordmark" href="#/">
+        <span class="wordmark-mark">S/</span>
+        <span>SAPUN<br><em>Site Studio</em></span>
+      </a>
+      <div class="sidebar-rule"></div>
+      <div class="sidebar-label">Проекты</div>
+      <nav id="project-nav" class="project-nav"><div class="nav-empty">Загрузка…</div></nav>
+      <button class="btn btn-ghost btn-block" id="new-project-btn">+ Новый проект</button>
+      <div class="sidebar-foot">
+        <div class="source-dots"><span></span><span></span><span></span></div>
+        <p>Только бесплатные шаблоны.<br>Реальные снимки. Ручное утверждение.</p>
+        <a href="https://github.com/Sapun-net/ai-knowledge" target="_blank" rel="noreferrer">Каноническая память SAPUN ↗</a>
+      </div>
+    </aside>
+    <main class="main" id="main">
+      <div class="loading-screen"><div class="spinner"></div><p>Загрузка студии…</p></div>
+    </main>
+  </div>
+  <div id="modal-root"></div>
+  <div id="toast-root"></div>
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

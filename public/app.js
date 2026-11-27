@@ -1,0 +1,934 @@
+const S = {
+  projects: [],
+  project: null,
+  view: 'templates',
+  compare: [],
+  job: null,
+  comparePage: {},
+  detail: null,
+  busy: false,
+};
+
+const STATUS_LABEL = {
+  DISCOVERED: 'Найден',
+  CODE_LICENSE_VERIFIED: 'Код и лицензия проверены',
+  VISUAL_VERIFIED: 'Снимки получены',
+  OWNER_APPROVED: 'Утверждён владельцем',
+  IMPLEMENTED: 'Реализован',
+  RELEASED: 'Выпущен',
+  REJECTED: 'Отклонён',
+  BLOCKED: 'Заблокирован',
+};
+
+const PAGE_LABEL = {
+  home: 'Главная', catalogue: 'Каталог', product: 'Товар', cart: 'Корзина',
+  checkout: 'Оформление', about: 'О компании', contact: 'Контакты', blog: 'Блог',
+  admin: 'Админка', auth: 'Вход', wishlist: 'Избранное', search: 'Поиск',
+};
+
+const $ = (sel) => document.querySelector(sel);
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function fmtDate(iso) {
+  if (!iso) return '—';
+  try { return new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }); }
+  catch { return iso; }
+}
+
+function shortDate(iso) {
+  if (!iso) return '—';
+  try { return new Date(iso).toLocaleDateString('ru-RU', { day: '2-digit', month: 'short' }); } catch { return iso; }
+}
+
+function toast(message, isError = false) {
+  const el = document.createElement('div');
+  el.className = `toast${isError ? ' err' : ''}`;
+  el.textContent = message;
+  $('#toast-root').append(el);
+  setTimeout(() => el.remove(), isError ? 6000 : 3500);
+}
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    headers: { 'content-type': 'application/json', ...(opts.headers || {}) },
+    ...opts,
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+function statusBadge(status) {
+  const map = {
+    VISUAL_VERIFIED: 'ok', OWNER_APPROVED: 'accent', CODE_LICENSE_VERIFIED: '', DISCOVERED: 'warn',
+    BLOCKED: 'err', REJECTED: 'err', IMPLEMENTED: 'ok', RELEASED: 'ok',
+  };
+  return `<span class="badge ${map[status] ?? ''}">${esc(STATUS_LABEL[status] || status)}</span>`;
+}
+
+function licenseBadge(c) {
+  if (!c.license) return '<span class="badge err">Лицензия не определена</span>';
+  if (c.license_class === 'permissive') return `<span class="badge ok">${esc(c.license)}</span>`;
+  if (c.license_class === 'weak-copyleft') return `<span class="badge warn">${esc(c.license)}</span>`;
+  if (c.license_class === 'strong-copyleft') return `<span class="badge err">${esc(c.license)} · copyleft</span>`;
+  return `<span class="badge warn">${esc(c.license)}</span>`;
+}
+
+function mediaUrl(p) {
+  return '/media/' + String(p || '').replace(/^media\//, '');
+}
+
+function shotFor(c, page, width) {
+  return (c.screenshots || []).find((s) => s.page === page && Number(s.width) === Number(width) && s.status === 'captured' && s.path);
+}
+
+function pagesOf(c) {
+  const captured = (c.screenshots || []).filter((s) => s.status === 'captured').map((s) => s.page);
+  return [...new Set([...(c.pages || []), ...captured])].filter((p) => PAGE_LABEL[p] || p === 'home');
+}
+
+/* ---------------- Markdown ---------------- */
+function inlineMd(text) {
+  return text
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|[^*])\*([^*]+)\*/g, '$1<em>$2</em>')
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noreferrer">$1</a>');
+}
+
+function md(src) {
+  const lines = String(src || '').replace(/\r\n/g, '\n').split('\n');
+  const out = [];
+  let inCode = false;
+  let list = null;
+  let table = null;
+
+  const closeList = () => { if (list) { out.push(`</${list}>`); list = null; } };
+  const closeTable = () => {
+    if (table) {
+      const [head, ...rows] = table;
+      out.push('<table><thead><tr>' + head.map((c) => `<th>${inlineMd(esc(c))}</th>`).join('') + '</tr></thead><tbody>');
+      for (const r of rows) out.push('<tr>' + r.map((c) => `<td>${inlineMd(esc(c))}</td>`).join('') + '</tr>');
+      out.push('</tbody></table>');
+      table = null;
+    }
+  };
+
+  for (const raw of lines) {
+    if (/^```/.test(raw.trim())) {
+      if (inCode) { out.push('</code></pre>'); inCode = false; }
+      else { closeList(); closeTable(); out.push('<pre><code>'); inCode = true; }
+      continue;
+    }
+    if (inCode) { out.push(esc(raw)); continue; }
+    const line = raw.trimEnd();
+    if (!line.trim()) { closeList(); closeTable(); continue; }
+    if (/^\|/.test(line)) {
+      const cells = line.replace(/^\|/, '').replace(/\|$/, '').split('|').map((s) => s.trim());
+      if (cells.every((c) => /^:?-{2,}:?$/.test(c))) continue;
+      if (!table) { closeList(); table = []; }
+      table.push(cells);
+      continue;
+    }
+    closeTable();
+    const h = line.match(/^(#{1,4})\s+(.*)$/);
+    if (h) { closeList(); out.push(`<h${h[1].length}>${inlineMd(esc(h[2]))}</h${h[1].length}>`); continue; }
+    if (/^>\s?/.test(line)) { closeList(); out.push(`<blockquote>${inlineMd(esc(line.replace(/^>\s?/, '')))}</blockquote>`); continue; }
+    if (/^---+\s*$/.test(line)) { closeList(); out.push('<hr>'); continue; }
+    const ul = line.match(/^\s*[-*]\s+(.*)$/);
+    if (ul) { if (list !== 'ul') { closeList(); out.push('<ul>'); list = 'ul'; } out.push(`<li>${inlineMd(esc(ul[1]))}</li>`); continue; }
+    const ol = line.match(/^\s*\d+\.\s+(.*)$/);
+    if (ol) { if (list !== 'ol') { closeList(); out.push('<ol>'); list = 'ol'; } out.push(`<li>${inlineMd(esc(ol[1]))}</li>`); continue; }
+    closeList();
+    out.push(`<p>${inlineMd(esc(line))}</p>`);
+  }
+  closeList(); closeTable();
+  if (inCode) out.push('</code></pre>');
+  return out.join('\n');
+}
+
+/* ---------------- Layout ---------------- */
+function renderNav() {
+  const nav = $('#project-nav');
+  if (!S.projects.length) { nav.innerHTML = '<div class="nav-empty">Пока нет проектов.<br>Создайте первый.</div>'; return; }
+  nav.innerHTML = S.projects.map((p) => `
+    <a class="nav-item ${S.project?.id === p.id ? 'is-active' : ''}" href="#/p/${esc(p.id)}/templates">
+      <strong>${esc(p.name)}</strong>
+      <span>${esc(p.status || 'draft')} · ${p.candidate_count || 0} шаблонов</span>
+    </a>`).join('');
+}
+
+function setMain(html) {
+  $('#main').innerHTML = html;
+  window.scrollTo(0, 0);
+}
+
+function emptyState(title, text, action = '') {
+  return `<div class="empty-state"><h3>${esc(title)}</h3><p>${esc(text)}</p>${action}</div>`;
+}
+
+/* ---------------- Projects ---------------- */
+function renderProjects() {
+  const examples = [
+    'Нужен современный сайт магазина бытовой техники в Батуми. Каталог, поиск, фильтры, карточки, корзина, русский, английский и грузинский языки.',
+    'Корпоративный сайт строительной компании в Тбилиси: услуги, проекты, о компании, контакты. Русский и английский.',
+    'Лендинг для SaaS-продукта: современный, минималистичный, с тарифами и формой заявки.',
+  ];
+  setMain(`
+    <header class="page-head">
+      <div>
+        <div class="kicker">SAPUN / Free template first</div>
+        <h1>Найдите дизайн.<br>Зафиксируйте. Постройте.</h1>
+        <p class="lede">Студия ищет реальные бесплатные шаблоны в открытых источниках, снимает их настоящие desktop и mobile экраны, фиксирует выбранную версию и передаёт точный контекст интегратору.</p>
+      </div>
+      <div class="head-actions">
+        <span class="badge">Только free / open source</span>
+      </div>
+    </header>
+
+    <div class="brief-grid">
+      <section class="panel panel-pad">
+        <div class="kicker muted">Новый проект</div>
+        <h2 style="font-size:26px;margin:6px 0 12px">Опишите задачу обычным языком</h2>
+        <form id="new-project-form">
+          <div class="form-row">
+            <div class="field"><label>Название проекта</label><input class="input" name="name" placeholder="Например, Batumi Home" autocomplete="off"></div>
+            <div class="field"><label>Клиент</label><input class="input" name="client" placeholder="Например, KTM Group" autocomplete="off"></div>
+          </div>
+          <div class="field" style="margin-top:12px">
+            <label>Бриф</label>
+            <textarea class="textarea" name="brief_text" required placeholder="Тип бизнеса, задачи, страницы, функции, языки, стиль…">${esc(examples[0])}</textarea>
+          </div>
+          <div class="chip-row" style="margin-top:10px">
+            ${examples.map((e, i) => `<button type="button" class="chip" data-example="${i}">${['Магазин техники', 'Строительная компания', 'SaaS-лендинг'][i]}</button>`).join('')}
+          </div>
+          <div class="form-actions">
+            <span class="hint">Анкета не нужна — система разберёт текст сама.</span>
+            <button class="btn btn-accent" type="submit">Создать проект →</button>
+          </div>
+        </form>
+      </section>
+
+      <aside class="panel panel-pad">
+        <div class="kicker muted">Рабочий процесс</div>
+        <h2 style="font-size:23px;margin:6px 0 12px">Четыре роли, один контракт</h2>
+        <div class="req-list">
+          <div class="req-row" style="grid-template-columns:34px 1fr"><dt>01</dt><dd><strong>Researcher</strong> — ищет только бесплатные полные шаблоны с открытым кодом и проверяет лицензию.</dd></div>
+          <div class="req-row" style="grid-template-columns:34px 1fr"><dt>02</dt><dd><strong>Curator</strong> — снимает реальные экраны 1440/390 и готовит сравнение.</dd></div>
+          <div class="req-row" style="grid-template-columns:34px 1fr"><dt>03</dt><dd><strong>Owner</strong> — выбирает один дизайн; агент не утверждает за владельца.</dd></div>
+          <div class="req-row" style="grid-template-columns:34px 1fr"><dt>04</dt><dd><strong>Integrator</strong> — работает под TEMPLATE-LOCK, без самовольной композиции.</dd></div>
+        </div>
+      </aside>
+    </div>
+
+    <section class="section">
+      <div class="section-head">
+        <h2>Проекты</h2>
+        <p class="hint">Локальная база. Всё сохраняется между запусками.</p>
+      </div>
+      ${S.projects.length ? `<div class="project-grid">${S.projects.map((p) => `
+        <a class="project-card" href="#/p/${esc(p.id)}/templates">
+          <div class="chip-row"><span class="badge">${esc(p.status || 'draft')}</span><span class="badge">${p.candidate_count || 0} шаблонов</span></div>
+          <h3>${esc(p.name)}</h3>
+          <p class="brief-snippet">${esc(p.brief_text || '')}</p>
+          <div class="meta-row"><span>${esc(p.brief?.site_type_label || '')}</span><span>${shortDate(p.updated_at)}</span></div>
+        </a>`).join('')}</div>` : emptyState('Пока пусто', 'Создайте первый проект — студия предложит реальные шаблоны из внешних источников.')}
+    </section>
+  `);
+
+  const form = $('#new-project-form');
+  form?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(form);
+    const briefText = String(fd.get('brief_text') || '').trim();
+    if (briefText.length < 20) { toast('Опишите задачу подробнее — минимум 20 символов', true); return; }
+    try {
+      const { project } = await api('/api/projects', { method: 'POST', body: { name: fd.get('name'), client: fd.get('client'), brief_text: briefText } });
+      S.projects.unshift({ ...project, candidate_count: 0 });
+      toast('Проект создан. Разбираю бриф.');
+      location.hash = `#/p/${project.id}/brief`;
+    } catch (err) { toast(err.message, true); }
+  });
+  document.querySelectorAll('[data-example]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const ta = form.querySelector('textarea[name="brief_text"]');
+      ta.value = examples[Number(btn.dataset.example)];
+      ta.focus();
+    });
+  });
+}
+
+/* ---------------- Project shell ---------------- */
+function renderShell(project, view, body) {
+  const tabs = [
+    ['brief', 'Бриф'], ['templates', 'Шаблоны'], ['compare', 'Сравнение'], ['lock', 'Template Lock'],
+    ['build', 'Проект'], ['review', 'Fidelity Review'],
+  ];
+  setMain(`
+    <header class="page-head">
+      <div>
+        <div class="kicker">${esc(project.brief?.site_type_label || 'Проект')} · ${esc(project.brief?.business_type_label || '')}</div>
+        <h1>${esc(project.name)}</h1>
+        <p class="lede">${esc(project.brief?.summary || project.brief_text)}</p>
+      </div>
+      <div class="head-actions">
+        ${project.selection ? `<span class="badge accent">Утверждён: ${esc(project.selection.candidate?.name || '')}</span>` : '<span class="badge warn">Шаблон не утверждён</span>'}
+        <a class="btn btn-ghost btn-sm" href="/api/projects/${esc(project.id)}/export">Экспорт JSON</a>
+      </div>
+    </header>
+    <nav class="chip-row" style="margin-bottom:22px">
+      ${tabs.map(([id, label]) => `<a class="chip" style="${view === id ? 'background:var(--ink);color:#fff;border-color:var(--ink)' : ''}" href="#/p/${esc(project.id)}/${id}">${label}${id === 'templates' && project.candidates.length ? ` · ${project.candidates.length}` : ''}${id === 'compare' && S.compare.length ? ` · ${S.compare.length}` : ''}</a>`).join('')}
+    </nav>
+    ${body}
+  `);
+}
+
+/* ---------------- Brief ---------------- */
+function renderBrief(project) {
+  const b = project.brief || {};
+  const pages = (b.pages || []).map((p) => `<span class="badge">${esc(PAGE_LABEL[p] || p)}</span>`).join('');
+  const features = (b.features || []).map((f) => `<span class="badge">${esc(f.label)}</span>`).join('');
+  const langs = (b.languages || []).map((l) => `<span class="badge">${esc(l.label)}</span>`).join('');
+  const styles = (b.style || []).map((s) => `<span class="badge">${esc(s.label)}</span>`).join('');
+  const body = `
+    <div class="brief-grid">
+      <section class="panel panel-pad">
+        <div class="kicker muted">Исходная задача</div>
+        <form id="brief-form">
+          <textarea class="textarea" name="brief_text" style="min-height:180px;margin-top:8px">${esc(project.brief_text)}</textarea>
+          <div class="form-actions">
+            <span class="hint">Изменение текста пересоберёт структурированные требования.</span>
+            <button class="btn btn-ghost" type="submit">Пересобрать бриф</button>
+            <button class="btn btn-accent" type="button" id="search-btn">Искать бесплатные шаблоны →</button>
+          </div>
+        </form>
+        <div id="job-panel"></div>
+        <div class="section" style="margin-top:26px">
+          <div class="section-head"><h2 style="font-size:20px">Источники</h2><p class="hint">Адаптеры можно расширять независимо.</p></div>
+          <div class="source-grid" id="source-grid">
+            <div class="source-card"><strong>GitHub API</strong><span>open source</span><div class="count">—</div></div>
+            <div class="source-card"><strong>TemplateMo</strong><span>free HTML</span><div class="count">—</div></div>
+            <div class="source-card"><strong>HTML5 UP</strong><span>CC BY 3.0</span><div class="count">—</div></div>
+          </div>
+          <div id="source-detail" style="margin-top:10px"></div>
+        </div>
+      </section>
+
+      <aside class="panel panel-pad">
+        <div class="kicker muted">Структурированные требования</div>
+        <p class="brief-summary" style="margin-top:8px">${esc(b.summary || '—')}</p>
+        <dl class="req-list">
+          <div class="req-row"><dt>Тип сайта</dt><dd><span class="badge dark">${esc(b.site_type_label || '—')}</span></dd></div>
+          <div class="req-row"><dt>Бизнес</dt><dd>${esc(b.business_type_label || '—')}</dd></div>
+          <div class="req-row"><dt>Аудитория</dt><dd>${esc(b.audience || '—')}</dd></div>
+          <div class="req-row"><dt>Страницы</dt><dd>${pages || '—'}</dd></div>
+          <div class="req-row"><dt>Функции</dt><dd>${features || '—'}</dd></div>
+          <div class="req-row"><dt>Языки</dt><dd>${langs || '—'}</dd></div>
+          <div class="req-row"><dt>Стиль</dt><dd>${styles || '—'}</dd></div>
+        </dl>
+        <div class="kicker muted" style="margin-top:18px">Ограничения</div>
+        <ul class="constraints">${(b.constraints || []).map((c) => `<li>${esc(c)}</li>`).join('')}</ul>
+        ${project.runs?.length ? `<div class="kicker muted" style="margin-top:20px">Последний поиск</div><p class="hint" style="margin-top:5px">${fmtDate(project.runs[0].started_at)} · ${esc(project.runs[0].status)}</p>` : ''}
+      </aside>
+    </div>`;
+
+  renderShell(project, 'brief', body);
+
+  $('#brief-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const text = e.target.brief_text.value.trim();
+    try {
+      const { project: updated } = await api(`/api/projects/${project.id}`, { method: 'PATCH', body: { brief_text: text } });
+      Object.assign(project, updated);
+      toast('Бриф пересобран');
+      renderBrief(project);
+    } catch (err) { toast(err.message, true); }
+  });
+
+  $('#search-btn')?.addEventListener('click', () => startSearch(project));
+  renderLastRun(project);
+}
+
+function renderLastRun(project) {
+  const run = project.runs?.[0];
+  if (!run) return;
+  const grid = $('#source-grid');
+  if (!grid) return;
+  const items = Object.values(run.sources || {});
+  if (!items.length) return;
+  grid.innerHTML = items.map((s) => `
+    <div class="source-card ${s.status === 'error' ? 'is-error' : ''} ${s.status === 'skipped' ? 'is-skipped' : ''}">
+      <strong>${esc(s.label || s.id)}</strong>
+      <span>${esc(s.status)} · ${s.ms ? `${(s.ms / 1000).toFixed(1)} с` : ''}</span>
+      <div class="count">${s.count ?? '—'}</div>
+    </div>`).join('');
+  const errors = items.flatMap((s) => s.errors || []);
+  $('#source-detail').innerHTML = errors.length
+    ? `<div class="hint" style="color:var(--danger)">${errors.slice(0, 3).map(esc).join('<br>')}</div>`
+    : '<div class="hint">Все доступные источники ответили. Недоступный источник не блокирует остальные.</div>';
+}
+
+async function startSearch(project) {
+  const panel = $('#job-panel');
+  if (!panel) return;
+  panel.innerHTML = '<div class="job-panel"><div class="job-head"><strong>Ищу шаблоны в интернете…</strong><span class="badge">running</span></div><div class="job-log" id="job-log"></div><div class="progress-bar"><i></i></div></div>';
+  try {
+    const { jobId } = await api(`/api/projects/${project.id}/search`, { method: 'POST' });
+    await pollJob(jobId, {
+      onLog: (job) => {
+        const log = $('#job-log');
+        if (log) log.innerHTML = job.log.slice(-40).map((l) => `<div><span class="t">${new Date(l.at).toLocaleTimeString('ru-RU')}</span>${esc(l.message)}</div>`).join('');
+      },
+      onDone: async (job) => {
+        await refreshProject(project.id);
+        const added = job.result?.saved?.added ?? 0;
+        toast(`Поиск завершён: ${job.result?.candidates?.length ?? 0} кандидатов, добавлено ${added}`);
+        if (location.hash.endsWith('/templates')) renderTemplates(S.project);
+        else location.hash = `#/p/${project.id}/templates`;
+      },
+    });
+  } catch (err) { toast(err.message, true); }
+}
+
+/* ---------------- Templates ---------------- */
+function renderTemplates(project) {
+  const cands = [...(project.candidates || [])].sort((a, b) => {
+    const av = shotFor(a, 'home', 1440) ? 1 : 0;
+    const bv = shotFor(b, 'home', 1440) ? 1 : 0;
+    return bv - av || (b.score || 0) - (a.score || 0);
+  });
+  const body = `
+    <div class="toolbar">
+      <div class="chip-row">
+        <span class="badge">${cands.length} кандидатов</span>
+        <span class="badge ok">${cands.filter((c) => c.license_class === 'permissive').length} permissive</span>
+        <span class="badge">${cands.filter((c) => shotFor(c, 'home', 1440)).length} со снимками</span>
+        <span class="badge accent">${cands.filter((c) => c.status === 'OWNER_APPROVED').length} утверждён</span>
+      </div>
+      <div class="chip-row">
+        <button class="btn btn-ghost btn-sm" id="search-again">Искать заново</button>
+        <button class="btn btn-ghost btn-sm" id="capture-missing">Снять снимки для всех</button>
+        <button class="btn btn-accent btn-sm" id="compare-selected" ${S.compare.length < 2 ? 'disabled' : ''}>Сравнить ${S.compare.length || ''} →</button>
+      </div>
+    </div>
+    <div id="job-panel"></div>
+    ${cands.length ? `<div class="gallery" id="gallery">${cands.map(cardHtml).join('')}</div>` : emptyState('Шаблонов пока нет', 'Запустите поиск: студия обойдёт реальные внешние источники и сохранит результаты.', '<button class="btn btn-accent" id="empty-search">Искать шаблоны</button>')}
+  `;
+  renderShell(project, 'templates', body);
+  renderLastRun(project);
+
+  $('#search-again')?.addEventListener('click', () => startSearch(project));
+  $('#empty-search')?.addEventListener('click', () => startSearch(project));
+  $('#capture-missing')?.addEventListener('click', () => captureAll(project, cands.filter((c) => !shotFor(c, 'home', 1440)).map((c) => c.id)));
+  $('#compare-selected')?.addEventListener('click', () => {
+    if (S.compare.length < 2) { toast('Выберите минимум два шаблона', true); return; }
+    location.hash = `#/p/${project.id}/compare`;
+  });
+
+  document.querySelectorAll('[data-compare]').forEach((cb) => {
+    cb.addEventListener('change', () => {
+      const id = cb.dataset.compare;
+      if (cb.checked) {
+        if (S.compare.length >= 3) { cb.checked = false; toast('Для сравнения доступно максимум три шаблона', true); return; }
+        S.compare.push(id);
+      } else {
+        S.compare = S.compare.filter((x) => x !== id);
+      }
+      localStorage.setItem(`studio-compare-${project.id}`, JSON.stringify(S.compare));
+      updateCompareButton();
+    });
+  });
+
+  document.querySelectorAll('[data-detail]').forEach((el) => {
+    el.addEventListener('click', () => openDetail(project, el.dataset.detail));
+  });
+  document.querySelectorAll('[data-capture]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      captureAll(project, [btn.dataset.capture]);
+    });
+  });
+}
+
+function updateCompareButton() {
+  const btn = $('#compare-selected');
+  if (!btn) return;
+  btn.disabled = S.compare.length < 2;
+  btn.textContent = `Сравнить ${S.compare.length || ''} →`;
+}
+
+function cardHtml(c) {
+  const shot = shotFor(c, 'home', 1440);
+  const selected = S.compare.includes(c.id);
+  return `
+    <article class="tcard">
+      <div class="tcard-media" data-detail="${esc(c.id)}">
+        ${shot ? `<img src="${mediaUrl(shot.path)}" alt="${esc(c.name)} — оригинальный превью" loading="lazy">` : `<div class="no-shot"><strong>Реальных снимков нет</strong><span>${esc(c.demo_url ? 'Демо найдено, снимок ещё не снят' : 'Публичная демоверсия не подтверждена')}</span><button class="btn btn-sm btn-ghost" data-capture="${esc(c.id)}">Снять снимки</button></div>`}
+        <span class="badge ${c.status === 'OWNER_APPROVED' ? 'accent' : shot ? 'ok' : 'warn'}">${esc(STATUS_LABEL[c.status] || c.status)}</span>
+        <span class="score">${c.score ?? 0}</span>
+      </div>
+      <div class="tcard-body">
+        <div class="tcard-source">${esc(c.source)} · ${esc(c.stack || 'stack?')}</div>
+        <h3 data-detail="${esc(c.id)}" style="cursor:pointer">${esc(c.name)}</h3>
+        <p class="tcard-desc">${esc(c.description || 'Описание отсутствует')}</p>
+        <div class="tcard-meta">${licenseBadge(c)}<span class="badge">${(c.pages || []).length} стр.</span>${c.stars ? `<span class="badge">★ ${c.stars}</span>` : ''}</div>
+        <div class="tcard-foot">
+          <label class="tcard-check"><input type="checkbox" data-compare="${esc(c.id)}" ${selected ? 'checked' : ''}> в сравнение</label>
+          <button class="btn btn-sm btn-ghost" data-detail="${esc(c.id)}">Подробнее</button>
+        </div>
+      </div>
+    </article>`;
+}
+
+async function captureAll(project, ids) {
+  if (!ids.length) { toast('У всех шаблонов уже есть снимки'); return; }
+  const panel = $('#job-panel');
+  if (panel) panel.innerHTML = '<div class="job-panel"><div class="job-head"><strong>Снимаю реальные экраны…</strong><span class="badge">running</span></div><div class="job-log" id="job-log"></div><div class="progress-bar"><i></i></div></div>';
+  try {
+    const { jobId } = await api(`/api/projects/${project.id}/screenshots`, { method: 'POST', body: { candidateIds: ids } });
+    await pollJob(jobId, {
+      onLog: (job) => {
+        const log = $('#job-log');
+        if (log) log.innerHTML = job.log.slice(-40).map((l) => `<div><span class="t">${new Date(l.at).toLocaleTimeString('ru-RU')}</span>${esc(l.message)}</div>`).join('');
+      },
+      onDone: async () => {
+        await refreshProject(project.id);
+        toast('Снимки готовы');
+        renderTemplates(S.project);
+      },
+    });
+  } catch (err) { toast(err.message, true); }
+}
+
+/* ---------------- Detail modal ---------------- */
+function openDetail(project, candidateId) {
+  const c = project.candidates.find((x) => x.id === candidateId);
+  if (!c) return;
+  S.detail = { id: c.id, page: 'home', width: 1440 };
+  const pages = pagesOf(c);
+  const body = `
+    <div class="detail-top">
+      <div>
+        <div class="shot-tabs" id="detail-tabs">
+          ${pages.map((p) => `<button class="chip" data-page="${esc(p)}" style="${p === 'home' ? 'background:var(--ink);color:#fff;border-color:var(--ink)' : ''}">${esc(PAGE_LABEL[p] || p)}</button>`).join('')}
+          <span style="flex:1"></span>
+          <button class="chip" data-width="1440" style="background:var(--ink);color:#fff;border-color:var(--ink)">Desktop 1440</button>
+          <button class="chip" data-width="390">Mobile 390</button>
+        </div>
+        <div id="detail-shot"></div>
+      </div>
+      <aside>
+        <table class="meta-table">
+          <tr><th>Источник</th><td>${esc(c.source)}</td></tr>
+          <tr><th>Лицензия</th><td>${licenseBadge(c)}<div class="hint" style="margin-top:5px">${esc(c.license_note || '')}</div></td></tr>
+          <tr><th>Стек</th><td>${esc(c.stack || '—')}</td></tr>
+          <tr><th>Страницы</th><td>${(c.pages || []).map((p) => `<span class="badge">${esc(PAGE_LABEL[p] || p)}</span>`).join(' ') || '—'}</td></tr>
+          <tr><th>Score</th><td>${c.score ?? 0} / 100 ${c.stars ? `· ★ ${c.stars}` : ''}</td></tr>
+          <tr><th>Статус</th><td>${statusBadge(c.status)}</td></tr>
+          <tr><th>Демо</th><td>${c.demo_url ? `<a href="${esc(c.demo_url)}" target="_blank" rel="noreferrer">Открыть оригинал ↗</a>` : '<span class="hint">Публичная демоверсия не подтверждена</span>'}</td></tr>
+          ${c.repo_url ? `<tr><th>Исходники</th><td><a href="${esc(c.repo_url)}" target="_blank" rel="noreferrer">${esc(c.repo_url.replace('https://github.com/', ''))} ↗</a></td></tr>` : ''}
+          ${c.download_url ? `<tr><th>Архив</th><td><a href="${esc(c.download_url)}" target="_blank" rel="noreferrer">Скачать бесплатную версию ↗</a></td></tr>` : ''}
+          ${c.pinned_commit ? `<tr><th>Commit</th><td><code>${esc(c.pinned_commit.slice(0, 12))}</code></td></tr>` : ''}
+        </table>
+        <div class="kicker muted" style="margin-top:16px">Недостающие функции</div>
+        <ul class="missing-list">${(c.missing || []).map((m) => `<li>${esc(m)}</li>`).join('') || '<li>Не обнаружено — сверить вручную.</li>'}</ul>
+      </aside>
+    </div>
+    <div class="detail-actions">
+      ${c.demo_url ? `<a class="btn btn-ghost btn-sm" href="${esc(c.demo_url)}" target="_blank" rel="noreferrer">Открыть демо ↗</a>` : ''}
+      <button class="btn btn-ghost btn-sm" data-capture-modal="${esc(c.id)}">${shotFor(c, 'home', 1440) ? 'Переснять экраны' : 'Снять экраны'}</button>
+      <span style="flex:1"></span>
+      ${c.status === 'OWNER_APPROVED' ? '<span class="badge accent">Утверждён</span>' : `<button class="btn btn-accent btn-sm" id="open-approve" ${shotFor(c, 'home', 1440) && shotFor(c, 'home', 390) ? '' : 'disabled title="Нужны снимки home 1440 и 390"'}>Утвердить этот шаблон</button>`}
+    </div>
+    <div id="approve-box"></div>
+  `;
+  const root = $('#modal-root');
+  root.innerHTML = `<div class="modal-backdrop"><div class="modal" role="dialog" aria-modal="true">
+    <div class="modal-head"><div><div class="kicker">${esc(c.source)} · ${esc(c.license)}</div><h2>${esc(c.name)}</h2></div><button class="modal-close" data-close>×</button></div>
+    <div class="modal-body">${body}</div>
+  </div></div>`;
+  root.querySelector('[data-close]').onclick = closeModal;
+  root.querySelector('.modal-backdrop').addEventListener('click', (e) => { if (e.target.classList.contains('modal-backdrop')) closeModal(); });
+  document.addEventListener('keydown', escClose);
+  renderDetailShot(c);
+  root.querySelectorAll('[data-page]').forEach((b) => b.addEventListener('click', () => {
+    S.detail.page = b.dataset.page;
+    root.querySelectorAll('[data-page]').forEach((x) => x.style.cssText = '');
+    b.style.cssText = 'background:var(--ink);color:#fff;border-color:var(--ink)';
+    renderDetailShot(c);
+  }));
+  root.querySelectorAll('[data-width]').forEach((b) => b.addEventListener('click', () => {
+    S.detail.width = Number(b.dataset.width);
+    root.querySelectorAll('[data-width]').forEach((x) => x.style.cssText = '');
+    b.style.cssText = 'background:var(--ink);color:#fff;border-color:var(--ink)';
+    renderDetailShot(c);
+  }));
+  root.querySelector('[data-capture-modal]')?.addEventListener('click', async () => {
+    closeModal();
+    await captureAll(project, [c.id]);
+  });
+  $('#open-approve')?.addEventListener('click', () => openApprove(project, c));
+}
+
+function renderDetailShot(c) {
+  const el = $('#detail-shot');
+  if (!el) return;
+  const { page, width } = S.detail;
+  const shot = shotFor(c, page, width);
+  if (shot) {
+    el.innerHTML = `<div class="shot-frame ${width === 390 ? 'is-mobile' : ''}"><img src="${mediaUrl(shot.path)}" alt="${esc(c.name)} — ${esc(PAGE_LABEL[page] || page)} @ ${width}px"></div>`;
+  } else {
+    const recorded = (c.screenshots || []).find((s) => s.page === page && Number(s.width) === Number(width));
+    el.innerHTML = `<div class="shot-frame shot-empty"><strong>Снимок недоступен</strong><span>${esc(recorded?.error || 'Для этой страницы нет реального браузерного снимка.')}</span><span>Студия не подменяет недоступную страницу сгенерированным макетом.</span></div>`;
+  }
+}
+
+function openApprove(project, c) {
+  const box = $('#approve-box');
+  if (!box) return;
+  box.innerHTML = `<div class="approve-box">
+    <h4>Утверждение дизайна</h4>
+    <p class="hint">Фиксируется шаблон, конкретная версия (commit или sha256 архива), лицензия и снимки. После этого интегратор работает только в рамках TEMPLATE-LOCK.</p>
+    <div class="field"><label>Комментарий к решению (необязательно)</label><textarea class="textarea" id="approve-notes" placeholder="Например: выбрано за сильную сетку каталога и мобильную навигацию"></textarea></div>
+    <div class="chip-row"><button class="btn btn-accent" id="confirm-approve">Зафиксировать выбор</button><button class="btn btn-ghost" id="cancel-approve">Отмена</button></div>
+  </div>`;
+  $('#cancel-approve').onclick = () => { box.innerHTML = ''; };
+  $('#confirm-approve').onclick = async () => {
+    const btn = $('#confirm-approve');
+    btn.disabled = true; btn.textContent = 'Фиксирую версию…';
+    try {
+      const data = await api(`/api/projects/${project.id}/approve`, { method: 'POST', body: { candidateId: c.id, notes: $('#approve-notes').value } });
+      S.project = data.project;
+      S.projects = S.projects.map((p) => p.id === project.id ? { ...p, status: data.project.status } : p);
+      closeModal();
+      toast('Шаблон утверждён и зафиксирован');
+      renderNav();
+      location.hash = `#/p/${project.id}/lock`;
+    } catch (err) {
+      toast(err.message, true);
+      btn.disabled = false; btn.textContent = 'Зафиксировать выбор';
+    }
+  };
+}
+
+function closeModal() {
+  $('#modal-root').innerHTML = '';
+  document.removeEventListener('keydown', escClose);
+}
+function escClose(e) { if (e.key === 'Escape') closeModal(); }
+
+/* ---------------- Compare ---------------- */
+function renderCompare(project) {
+  let ids = S.compare.filter((id) => project.candidates.some((c) => c.id === id));
+  const cands = ids.map((id) => project.candidates.find((c) => c.id === id)).filter(Boolean);
+  const body = cands.length >= 2 ? `
+    <div class="toolbar">
+      <div class="chip-row"><span class="badge">${cands.length} варианта</span><span class="hint">Сравнение реальных страниц, не AI-макетов</span></div>
+      <button class="btn btn-ghost btn-sm" id="clear-compare">Очистить</button>
+    </div>
+    <div class="compare-grid" style="grid-template-columns:repeat(${cands.length},minmax(280px,1fr))">
+      ${cands.map((c) => compareCol(c, project)).join('')}
+    </div>
+    <div class="table-scroll"><table class="compare-table">
+      <thead><tr><th>Критерий</th>${cands.map((c) => `<th>${esc(c.name)}</th>`).join('')}</tr></thead>
+      <tbody>
+        ${[
+          ['Источник', (c) => esc(c.source)],
+          ['Лицензия', (c) => licenseBadge(c)],
+          ['Стек', (c) => esc(c.stack || '—')],
+          ['Страницы', (c) => (c.pages || []).map((p) => PAGE_LABEL[p] || p).join(', ') || '—'],
+          ['Снимки', (c) => `${(c.screenshots || []).filter((s) => s.status === 'captured').length} реальных`],
+          ['Недостающие функции', (c) => `${(c.missing || []).length}`],
+          ['Score', (c) => `${c.score ?? 0}/100`],
+          ['Статус', (c) => statusBadge(c.status)],
+        ].map(([label, fn]) => `<tr><th>${label}</th>${cands.map((c) => `<td>${fn(c)}</td>`).join('')}</tr>`).join('')}
+      </tbody>
+    </table></div>
+    <p class="hint" style="margin-top:12px">Рекомендация студии — это Score по требованиям брифа, а не решение за владельца. Утверждение выполняется вручную в карточке шаблона.</p>
+  ` : emptyState('Нужно выбрать два шаблона', 'Отметьте 2–3 варианта в галерее и вернитесь в сравнение.', `<a class="btn btn-accent" href="#/p/${esc(project.id)}/templates">К галерее</a>`);
+  renderShell(project, 'compare', body);
+
+  $('#clear-compare')?.addEventListener('click', () => {
+    S.compare = [];
+    localStorage.setItem(`studio-compare-${project.id}`, '[]');
+    renderCompare(project);
+  });
+  document.querySelectorAll('[data-cmp-page]').forEach((b) => b.addEventListener('click', () => {
+    S.comparePage[b.dataset.cmpId] = b.dataset.cmpPage;
+    renderCompare(project);
+  }));
+  document.querySelectorAll('[data-cmp-width]').forEach((b) => b.addEventListener('click', () => {
+    S.comparePage[`${b.dataset.cmpId}-w`] = Number(b.dataset.cmpWidth);
+    renderCompare(project);
+  }));
+  document.querySelectorAll('[data-cmp-detail]').forEach((b) => b.addEventListener('click', () => openDetail(project, b.dataset.cmpDetail)));
+}
+
+function compareCol(c, project) {
+  const pages = pagesOf(c);
+  const page = S.comparePage[c.id] || 'home';
+  const width = S.comparePage[`${c.id}-w`] || 1440;
+  const shot = shotFor(c, page, width);
+  return `<div class="compare-col">
+    <div class="compare-col-head">
+      <div class="tcard-source">${esc(c.source)} · ${esc(c.license)}</div>
+      <h3>${esc(c.name)}</h3>
+      <div class="chip-row">${statusBadge(c.status)}<span class="badge">${c.score ?? 0}/100</span>${c.stars ? `<span class="badge">★ ${c.stars}</span>` : ''}</div>
+    </div>
+    <div class="compare-shot">
+      ${shot ? `<img src="${mediaUrl(shot.path)}" alt="${esc(c.name)} ${page}">` : `<div class="shot-empty"><span>Нет снимка ${esc(PAGE_LABEL[page] || page)} @ ${width}</span><button class="btn btn-sm btn-ghost" data-cmp-detail="${esc(c.id)}">Открыть карточку</button></div>`}
+    </div>
+    <div class="compare-links">
+      <div class="chip-row">
+        ${pages.slice(0, 5).map((p) => `<button class="chip" data-cmp-page="${esc(p)}" data-cmp-id="${esc(c.id)}" style="${p === page ? 'background:var(--ink);color:#fff' : ''}">${esc(PAGE_LABEL[p] || p)}</button>`).join('')}
+      </div>
+      <div class="chip-row">
+        <button class="chip" data-cmp-width="1440" data-cmp-id="${esc(c.id)}" style="${width === 1440 ? 'background:var(--ink);color:#fff' : ''}">1440</button>
+        <button class="chip" data-cmp-width="390" data-cmp-id="${esc(c.id)}" style="${width === 390 ? 'background:var(--ink);color:#fff' : ''}">390</button>
+      </div>
+      <div class="chip-row" style="margin-top:4px">
+        ${c.demo_url ? `<a class="chip" href="${esc(c.demo_url)}" target="_blank" rel="noreferrer">Демо ↗</a>` : ''}
+        <button class="chip" data-cmp-detail="${esc(c.id)}">Детали и утверждение</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+/* ---------------- Lock ---------------- */
+function renderLock(project) {
+  const lock = project.lock;
+  const body = lock ? `
+    <div class="toolbar">
+      <div class="chip-row"><span class="badge ok">Контракт создан</span><span class="badge">${fmtDate(lock.created_at)}</span></div>
+      <div class="chip-row">
+        <button class="btn btn-ghost btn-sm" id="download-lock">Скачать .md</button>
+        <button class="btn btn-accent btn-sm" id="build-btn">Создать проект интегратора →</button>
+      </div>
+    </div>
+    <div id="job-panel"></div>
+    <div class="doc">${md(lock.content_md)}</div>
+  ` : emptyState('Дизайн ещё не зафиксирован', 'Утвердите шаблон в карточке — студия создаст TEMPLATE-LOCK с защищённой композицией, версией и лицензией.', `<a class="btn btn-accent" href="#/p/${esc(project.id)}/templates">Выбрать шаблон</a>`);
+  renderShell(project, 'lock', body);
+
+  $('#download-lock')?.addEventListener('click', () => {
+    const blob = new Blob([lock.content_md], { type: 'text/markdown' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'TEMPLATE-LOCK.md';
+    a.click();
+    URL.revokeObjectURL(a.href);
+  });
+  $('#build-btn')?.addEventListener('click', () => startBuild(project));
+}
+
+async function startBuild(project) {
+  const panel = $('#job-panel');
+  if (panel) panel.innerHTML = '<div class="job-panel"><div class="job-head"><strong>Создаю рабочую папку проекта…</strong><span class="badge">running</span></div><div class="job-log" id="job-log"></div><div class="progress-bar"><i></i></div></div>';
+  try {
+    const { jobId } = await api(`/api/projects/${project.id}/build`, { method: 'POST' });
+    await pollJob(jobId, {
+      onLog: (job) => {
+        const log = $('#job-log');
+        if (log) log.innerHTML = job.log.slice(-40).map((l) => `<div><span class="t">${new Date(l.at).toLocaleTimeString('ru-RU')}</span>${esc(l.message)}</div>`).join('');
+      },
+      onDone: async () => {
+        await refreshProject(project.id);
+        toast('Рабочая основа и handoff созданы');
+        location.hash = `#/p/${project.id}/build`;
+      },
+    });
+  } catch (err) { toast(err.message, true); }
+}
+
+/* ---------------- Build ---------------- */
+function renderBuild(project) {
+  const build = project.builds?.[0];
+  const body = build ? `
+    <div class="build-grid">
+      <div>
+        <div class="toolbar">
+          <div class="chip-row"><span class="badge ok">${esc(build.status)}</span><span class="badge">${fmtDate(build.created_at)}</span><span class="badge">sha256 ${esc((build.meta?.artifact_sha256 || '').slice(0, 10))}…</span></div>
+          <div class="chip-row">
+            <a class="btn btn-ghost btn-sm" href="/site/${esc(build.id)}/" target="_blank" rel="noreferrer">Открыть локальный сайт ↗</a>
+            <button class="btn btn-accent btn-sm" id="review-btn">Проверить соответствие →</button>
+          </div>
+        </div>
+        <div id="job-panel"></div>
+        <div class="panel panel-pad" style="margin-bottom:16px">
+          <div class="kicker muted">Рабочая папка</div>
+          <p style="font-family:var(--mono);font-size:12px;margin-top:6px;word-break:break-all">${esc(build.workspace_path)}</p>
+          <div class="chip-row" style="margin-top:10px">
+            <span class="badge">TEMPLATE-LOCK.md</span><span class="badge">HANDOFF.md</span><span class="badge">THIRD-PARTY-LICENSES/</span><span class="badge">screenshots/</span><span class="badge">client-data.example.json</span>
+          </div>
+        </div>
+        <div class="section-head"><h2 style="font-size:24px">Handoff интегратору</h2><button class="btn btn-ghost btn-sm" id="download-handoff">Скачать .md</button></div>
+        <div class="doc">${md(build.handoff_md)}</div>
+      </div>
+      <aside class="panel panel-pad">
+        <div class="kicker muted">Состав проекта</div>
+        <div class="file-list" style="margin-top:8px">${[
+          'site/ — исходник закреплённой версии',
+          'docs/template-reference/TEMPLATE-LOCK.md',
+          'docs/template-reference/screenshots/',
+          'THIRD-PARTY-LICENSES/',
+          'HANDOFF.md',
+          'client-data.example.json',
+          'PROJECT.json',
+          'scripts/serve-site.sh',
+        ].map(esc).join('<br>')}</div>
+        <p class="hint" style="margin-top:12px">Изменения дизайна за пределами TEMPLATE-LOCK запрещены без нового визуального утверждения.</p>
+      </aside>
+    </div>` : emptyState('Проект ещё не создан', 'После утверждения шаблона создайте рабочую папку: исходник закреплённой версии, лицензии, TEMPLATE-LOCK, снимки и handoff.', `<a class="btn btn-accent" href="#/p/${esc(project.id)}/lock">К Template Lock</a>`);
+  renderShell(project, 'build', body);
+
+  $('#download-handoff')?.addEventListener('click', () => {
+    const blob = new Blob([build.handoff_md || ''], { type: 'text/markdown' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'HANDOFF.md';
+    a.click();
+    URL.revokeObjectURL(a.href);
+  });
+  $('#review-btn')?.addEventListener('click', () => startReview(project, build.id));
+}
+
+/* ---------------- Review ---------------- */
+function renderReview(project) {
+  const review = project.reviews?.[0];
+  const build = project.builds?.[0];
+  let body;
+  if (!build) {
+    body = emptyState('Нет собранного проекта', 'Сначала создайте рабочую основу на утверждённом шаблоне.', `<a class="btn btn-accent" href="#/p/${esc(project.id)}/lock">К Template Lock</a>`);
+  } else if (!review) {
+    body = `<div class="panel panel-pad" style="max-width:760px">
+      <div class="kicker muted">Visual Fidelity Review</div>
+      <h2 style="font-size:26px;margin:6px 0 8px">Сверка реализации с утверждённым оригиналом</h2>
+      <p class="hint" style="margin-bottom:16px">Студия снимет reference и implemented в реальном браузере на 1440 и 390 px, сравнит структуру шапки, hero, сетки, карточек, типографики и футера. Автотесты не заменяют эту проверку.</p>
+      <button class="btn btn-accent" id="run-review">Запустить проверку</button>
+      <div id="job-panel"></div>
+    </div>`;
+  } else {
+    const r = review.report || {};
+    const cls = review.status || r.status;
+    const widths = r.widths || {};
+    body = `
+      <div class="review-hero">
+        <div class="review-status ${esc(cls)}">${esc(cls)}</div>
+        <div>
+          <div class="kicker muted">Итог визуальной сверки</div>
+          <p style="font-size:15px;margin-top:4px">${esc(r.summary || '')}</p>
+          <p class="hint" style="margin-top:4px">${fmtDate(review.created_at)} · build ${esc(review.build_id)}</p>
+        </div>
+        <span style="flex:1"></span>
+        <button class="btn btn-ghost btn-sm" id="run-review">Повторить</button>
+      </div>
+      <div id="job-panel"></div>
+      ${Object.entries(widths).map(([w, data]) => `
+        <div class="section" style="margin-top:22px">
+          <div class="section-head"><h2 style="font-size:22px">${w} px</h2><p class="hint">${esc(data.status)} · tile diff ${data.pixel?.tile_diff_pct ?? '—'}% · height Δ ${data.pixel?.height_delta_pct ?? '—'}%</p></div>
+          <div class="review-pair">
+            <figure><figcaption>Reference — оригинальный шаблон</figcaption>${data.reference_url ? `<img src="/media/reviews/${esc(build.id)}/reference-home-${w}.png" alt="reference ${w}">` : '<div class="shot-empty">Reference недоступен</div>'}</figure>
+            <figure><figcaption>Implemented — тестовая интеграция</figcaption><img src="/media/reviews/${esc(build.id)}/implemented-home-${w}.png" alt="implemented ${w}"></figure>
+          </div>
+          <div class="table-scroll" style="margin-top:12px"><table class="check-table">
+            <thead><tr><th>Метрика</th><th>Reference</th><th>Implemented</th><th>Δ</th><th>Допуск</th><th>Статус</th></tr></thead>
+            <tbody>${(data.checks || []).map((c) => `<tr class="${c.deviation ? 'is-bad' : ''}"><td>${esc(c.metric)}</td><td>${esc(c.reference ?? '—')} ${esc(c.unit || '')}</td><td>${esc(c.implemented ?? '—')} ${esc(c.unit || '')}</td><td>${c.delta_pct != null ? `${c.delta_pct}%` : '—'}</td><td>${c.tolerance_pct != null ? `${c.tolerance_pct}%` : '—'}</td><td>${c.deviation ? '<span class="badge err">DEV</span>' : '<span class="badge ok">OK</span>'}</td></tr>`).join('')}</tbody>
+          </table></div>
+        </div>`).join('')}
+      <p class="hint" style="margin-top:16px">MATCH означает сохранение композиционной системы, а не пиксельное совпадение клиентских текстов и фотографий.</p>
+    `;
+  }
+  renderShell(project, 'review', body);
+  $('#run-review')?.addEventListener('click', () => startReview(project, build?.id));
+}
+
+async function startReview(project, buildId) {
+  const panel = $('#job-panel');
+  if (panel) panel.innerHTML = '<div class="job-panel"><div class="job-head"><strong>Сравниваю реальные браузерные снимки…</strong><span class="badge">running</span></div><div class="job-log" id="job-log"></div><div class="progress-bar"><i></i></div></div>';
+  try {
+    const { jobId } = await api(`/api/projects/${project.id}/review`, { method: 'POST', body: { buildId } });
+    await pollJob(jobId, {
+      onLog: (job) => {
+        const log = $('#job-log');
+        if (log) log.innerHTML = job.log.slice(-40).map((l) => `<div><span class="t">${new Date(l.at).toLocaleTimeString('ru-RU')}</span>${esc(l.message)}</div>`).join('');
+      },
+      onDone: async () => {
+        await refreshProject(project.id);
+        toast('Visual Fidelity Review завершён');
+        renderReview(S.project);
+      },
+    });
+  } catch (err) { toast(err.message, true); }
+}
+
+/* ---------------- Jobs / data ---------------- */
+async function pollJob(jobId, { onLog, onDone } = {}) {
+  for (;;) {
+    const { job } = await api(`/api/jobs/${jobId}`);
+    onLog?.(job);
+    if (job.status === 'done') { await onDone?.(job); return job; }
+    if (job.status === 'error') throw new Error(job.error || 'Задача завершилась ошибкой');
+    await new Promise((r) => setTimeout(r, 1200));
+  }
+}
+
+async function refreshProject(id) {
+  const { project } = await api(`/api/projects/${id}`);
+  S.project = project;
+  S.projects = S.projects.map((p) => p.id === id ? { ...p, name: project.name, status: project.status, candidate_count: project.candidates.length } : p);
+  renderNav();
+  return project;
+}
+
+async function loadProjects() {
+  const { projects } = await api('/api/projects');
+  S.projects = projects;
+  renderNav();
+}
+
+async function route() {
+  const hash = location.hash || '#/';
+  const m = hash.match(/^#\/p\/([^/]+)(?:\/([a-z-]+))?/);
+  if (m) {
+    try {
+      const { project } = await api(`/api/projects/${m[1]}`);
+      S.project = project;
+      S.view = m[2] || 'templates';
+      const stored = localStorage.getItem(`studio-compare-${project.id}`);
+      S.compare = stored ? JSON.parse(stored) : [];
+      S.compare = S.compare.filter((id) => project.candidates.some((c) => c.id === id));
+      renderNav();
+      if (S.view === 'brief') renderBrief(project);
+      else if (S.view === 'compare') renderCompare(project);
+      else if (S.view === 'lock') renderLock(project);
+      else if (S.view === 'build') renderBuild(project);
+      else if (S.view === 'review') renderReview(project);
+      else renderTemplates(project);
+    } catch (err) {
+      setMain(`<div class="empty-state"><h3>Проект не найден</h3><p>${esc(err.message)}</p><a class="btn btn-accent" href="#/">К проектам</a></div>`);
+    }
+    return;
+  }
+  try { await loadProjects(); renderProjects(); }
+  catch (err) { setMain(`<div class="empty-state"><h3>Студия недоступна</h3><p>${esc(err.message)}</p></div>`); }
+}
+
+window.addEventListener('hashchange', route);
+window.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
+
+document.addEventListener('click', (e) => {
+  if (e.target.closest('#new-project-btn')) {
+    if (location.hash === '#/') {
+      document.querySelector('#new-project-form textarea')?.focus();
+    } else {
+      location.hash = '#/';
+      setTimeout(() => document.querySelector('#new-project-form textarea')?.focus(), 80);
+    }
+  }
+});
+
+route();

@@ -1,0 +1,8 @@
+node_modules/
+data/
+.env
+.env.*
+.DS_Store
+*.log
+tests/*.tmp
+probe-search.mjs

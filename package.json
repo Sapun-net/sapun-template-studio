@@ -1,0 +1,23 @@
+{
+  "name": "sapun-template-studio",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "SAPUN Site Studio — local studio for discovering, comparing, locking and handing off free website templates.",
+  "engines": {
+    "node": ">=22.5"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test tests/unit.test.js",
+    "test:integration": "node --test tests/integration.test.js",
+    "e2e": "node tests/e2e-acceptance.mjs",
+    "smoke": "node tests/e2e-acceptance.mjs"
+  },
+  "dependencies": {
+    "cheerio": "^1.1.2",
+    "playwright-core": "^1.57.0",
+    "pngjs": "^7.0.0"
+  }
+}
