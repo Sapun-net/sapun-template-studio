@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { runHermesProcess } from '../src/agent-runner.js';
+import { classifyHermesFailure } from '../src/hermes-stream.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sapun-stream-test-'));
 
@@ -68,4 +69,22 @@ const delay = () => new Promise((resolve) => setTimeout(resolve, 8));
   assert.ok(!logs.join('\n').includes('SECRET_SOURCE_CODE'), 'tool source must not be dumped into the log');
   assert.ok(!logs.join('\n').includes('"type":"result"'), 'raw JSON lines must not become log text');
   assert.ok(failure.log.length < 30, 'diagnostic log should stay bounded');
+});
+
+test('execution failures keep the approved plan and never claim that the plan is missing', () => {
+  const diagnosis = classifyHermesFailure({
+    phase: 'execute',
+    exitCode: 1,
+    maxTurns: 24,
+    errorEvent: { error: 'max_iterations_reached (24/24)' },
+  });
+  assert.equal(diagnosis.code, 'MAX_TURNS');
+  assert.match(diagnosis.message, /План сохранён/);
+  assert.match(diagnosis.message, /результат не принят/);
+  assert.doesNotMatch(diagnosis.message, /Готового плана нет/);
+  assert.match(diagnosis.hint, /worktree/);
+  assert.doesNotMatch(diagnosis.hint, /Повторите подготовку плана/);
+
+  const planFailure = classifyHermesFailure({ phase: 'plan', exitCode: 1, maxTurns: 16 });
+  assert.match(planFailure.message, /готового плана/i);
 });
