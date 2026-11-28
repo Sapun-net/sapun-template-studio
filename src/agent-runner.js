@@ -5,6 +5,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { execFileP, ensureDir, nowIso } from './util.js';
 import { readRepoState } from './project-memory.js';
+import { Utf8LineBuffer, parseJsonLine, classifyHermesFailure, diagnosticSummary, sanitizeDiagnostic } from './hermes-stream.js';
 
 const CACHE_TTL_MS = 10 * 60 * 1000;
 const cache = new Map();
@@ -227,18 +228,22 @@ function cleanEnv() {
   return env;
 }
 
-function parseStreamEvent(line, onEvent) {
-  const trimmed = line.trim();
-  if (!trimmed) return;
-  try {
-    const event = JSON.parse(trimmed);
-    onEvent(event);
-  } catch {
-    onEvent({ type: 'log', text: redact(trimmed) });
-  }
+function eventError(event) {
+  if (!event || typeof event !== 'object') return '';
+  const value = event.error || event.error_message || '';
+  if (!value) return '';
+  if (typeof value === 'string') return value;
+  try { return JSON.stringify(value); } catch { return String(value); }
 }
 
-async function runHermesProcess({ binary, prompt, cwd, model, effort, maxTurns, runId, onLog, onPid, imagePaths = [] }) {
+function toolResultSize(event) {
+  const value = event.output ?? event.result ?? event.text ?? '';
+  if (typeof value === 'string') return value.length;
+  if (value == null) return 0;
+  try { return JSON.stringify(value).length; } catch { return 0; }
+}
+
+export async function runHermesProcess({ binary, prompt, cwd, model, effort, maxTurns, runId, onLog, onPid, imagePaths = [] }) {
   const validImages = await validateImagePaths(imagePaths);
   const tempDir = ensureDir(path.join(os.homedir(), '.hermes', 'cache', 'sapun-agent-prompts'));
   const promptFile = path.join(tempDir, `${runId}-${Date.now()}.txt`);
@@ -257,7 +262,10 @@ async function runHermesProcess({ binary, prompt, cwd, model, effort, maxTurns, 
     cwd, env: cleanEnv(), detached: true, stdio: ['ignore', 'pipe', 'pipe'],
   });
   const state = {
-    child, pid: child.pid, text: '', result: null, error: '', stopped: false, log: [],
+    child, pid: child.pid, text: '', result: null, error: '', stopped: false, stopReason: '', log: [],
+    maxTurns, exitCode: null, exitSignal: '', timedOut: false,
+    structuredError: '', resultEvent: null, malformedLines: 0, lineOverflow: 0,
+    stderrLines: [], stderrText: '',
     imageInputs: validImages.length, nativeImages: 0, visionCalls: 0,
     visionPaths: new Set(), analyzedImages: new Set(), failedVisionImages: new Set(),
     visionByCallId: new Map(),
@@ -265,76 +273,165 @@ async function runHermesProcess({ binary, prompt, cwd, model, effort, maxTurns, 
   processes.set(runId, state);
   onPid?.(child.pid);
   const push = (text) => {
-    const msg = redact(String(text || '').trim());
+    const msg = sanitizeDiagnostic(String(text || '').trim(), 8000);
     if (!msg) return;
-    const entry = { at: nowIso(), message: msg.slice(0, 8000) };
+    const entry = { at: nowIso(), message: msg };
     state.log.push(entry);
     if (state.log.length > 500) state.log.splice(0, state.log.length - 500);
     onLog?.(entry);
   };
   if (validImages.length) push(`vision: ${validImages.length} изображени${validImages.length === 1 ? 'е' : 'я'}; проверка через vision_analyze для каждого файла`);
-  child.stdout.on('data', (buf) => {
-    for (const line of buf.toString().split(/\r?\n/)) {
-      parseStreamEvent(line, (event) => {
-        if (event.type === 'text' && event.text) {
-          state.text += event.text;
-        } else if (event.type === 'result') {
-          state.result = event.text || state.text;
-          if (event.model) state.effectiveModel = event.model;
-          if (event.tokens) state.tokens = event.tokens;
-        } else if (event.type === 'system' && event.subtype === 'init') {
-          state.effectiveModel = event.model || model;
-          push(`runner: ${event.model || model}`);
-        } else if (['tool', 'tool_use', 'tool_call', 'tool_result'].includes(event.type)) {
-          const toolName = String(event.name || event.tool || '');
-          const callId = String(event.tool_call_id || event.call_id || '');
-          const input = event.input || event.arguments || {};
-          if (/vision_analyze/i.test(toolName) && (event.type === 'tool_use' || event.type === 'tool_call')) {
-            const rawImage = input.image_url || input.path || input.file || '';
-            const imagePath = rawImage ? normalizeImageInput(rawImage) : '';
-            if (imagePath) {
-              state.visionCalls += 1;
-              state.visionPaths.add(imagePath);
-              if (callId) state.visionByCallId.set(callId, imagePath);
-              push(`vision_analyze: loading ${path.basename(imagePath)}`);
-            }
-          } else if (/vision_analyze/i.test(toolName) && event.type === 'tool_result') {
-            const parsed = parseToolOutput(event.output);
-            const resultText = JSON.stringify(parsed || event.output || '');
-            const failed = parsed?.is_error === true || parsed?.success === false
-              || /"is_error"\s*:\s*true/.test(resultText);
-            const imagePath = state.visionByCallId.get(callId) || '';
-            if (imagePath) {
-              if (failed) state.failedVisionImages.add(imagePath);
-              else state.analyzedImages.add(imagePath);
-            }
-            push(`vision_analyze: result ${failed ? 'ERROR' : 'received'}${imagePath ? ` · ${path.basename(imagePath)}` : ''}`);
-          }
-          const detail = event.type === 'tool_result' && /vision_analyze/i.test(toolName)
-            ? 'result received'
-            : imageLogText(event.text || event.output || '');
-          push(`[${event.type}] ${toolName} ${detail}`.trim());
-        }
-      });
+
+  const handleEvent = (event) => {
+    if (!event || typeof event !== 'object') return;
+    const type = String(event.type || '');
+    if (event.error || type === 'error') {
+      state.structuredError = sanitizeDiagnostic(eventError(event) || (type === 'error' ? event.text : ''), 2500);
     }
+    if (type === 'text' && event.text) {
+      state.text += String(event.text);
+    } else if (type === 'result') {
+      state.result = event.text || state.text;
+      state.resultEvent = event;
+      if (event.model) state.effectiveModel = event.model;
+      if (event.tokens) state.tokens = event.tokens;
+      if (event.error) state.structuredError = sanitizeDiagnostic(eventError(event), 2500);
+      push(`result: ${((state.result || '').length)} симв.${event.exit_code === undefined ? '' : ` · exit ${event.exit_code}`}`);
+    } else if (type === 'system' && event.subtype === 'init') {
+      state.effectiveModel = event.model || model;
+      if (event.session_id) state.sessionId = event.session_id;
+      push(`runner: ${event.model || model}`);
+    } else if (['tool', 'tool_use', 'tool_call', 'tool_result'].includes(type)) {
+      const toolName = String(event.name || event.tool || 'tool');
+      const callId = String(event.tool_call_id || event.call_id || '');
+      const input = event.input || event.arguments || {};
+      if (/vision_analyze/i.test(toolName) && (type === 'tool_use' || type === 'tool_call')) {
+        const rawImage = input.image_url || input.path || input.file || '';
+        const imagePath = rawImage ? normalizeImageInput(rawImage) : '';
+        if (imagePath) {
+          state.visionCalls += 1;
+          state.visionPaths.add(imagePath);
+          if (callId) state.visionByCallId.set(callId, imagePath);
+          push(`vision_analyze: loading ${path.basename(imagePath)}`);
+        }
+      } else if (/vision_analyze/i.test(toolName) && type === 'tool_result') {
+        const parsed = parseToolOutput(event.output);
+        const resultText = JSON.stringify(parsed || event.output || '');
+        const failed = parsed?.is_error === true || parsed?.success === false
+          || /"is_error"\s*:\s*true/.test(resultText);
+        const imagePath = state.visionByCallId.get(callId) || '';
+        if (imagePath) {
+          if (failed) state.failedVisionImages.add(imagePath);
+          else state.analyzedImages.add(imagePath);
+        }
+        push(`vision_analyze: result ${failed ? 'ERROR' : 'received'}${imagePath ? ` · ${path.basename(imagePath)}` : ''}`);
+      }
+      // Never persist or display an entire tool result. Most of the old
+      // unreadable error sheet was source code returned by read_file/terminal.
+      const size = toolResultSize(event);
+      const detail = type === 'tool_result' && /vision_analyze/i.test(toolName)
+        ? 'result received'
+        : size ? `${size} симв. результата` : '';
+      push(`[${type}] ${toolName}${detail ? ` · ${detail}` : ''}`);
+    }
+  };
+
+  const consumeStdoutLine = (line) => {
+    const parsed = parseJsonLine(line);
+    if (!parsed.ok) {
+      state.malformedLines += 1;
+      if (state.malformedLines <= 3) push(`stream-json: повреждённая строка · ${line.length} симв.`);
+      return;
+    }
+    if (parsed.event) handleEvent(parsed.event);
+  };
+  const stdoutBuffer = new Utf8LineBuffer();
+  let stdoutEnded = false;
+  const flushStdout = () => {
+    if (stdoutEnded) return;
+    stdoutEnded = true;
+    for (const line of stdoutBuffer.end()) consumeStdoutLine(line);
+    state.lineOverflow += stdoutBuffer.overflowCount;
+  };
+  child.stdout.on('data', (buf) => {
+    for (const line of stdoutBuffer.push(buf)) consumeStdoutLine(line);
   });
+  child.stdout.on('end', flushStdout);
+
+  const stderrBuffer = new Utf8LineBuffer({ maxLineBytes: 256 * 1024 });
+  let stderrEnded = false;
+  const consumeStderrLine = (line) => {
+    const clean = sanitizeDiagnostic(line, 1200).trim();
+    if (!clean) return;
+    state.stderrLines.push(clean);
+    if (state.stderrLines.length > 40) state.stderrLines.shift();
+    state.stderrText = state.stderrLines.join('\n').slice(-5000);
+    push(`[stderr] ${clean}`);
+  };
+  const flushStderr = () => {
+    if (stderrEnded) return;
+    stderrEnded = true;
+    for (const line of stderrBuffer.end()) consumeStderrLine(line);
+    state.lineOverflow += stderrBuffer.overflowCount;
+  };
   child.stderr.on('data', (buf) => {
-    for (const line of buf.toString().split(/\r?\n/)) if (line.trim()) push(line);
+    for (const line of stderrBuffer.push(buf)) consumeStderrLine(line);
   });
+  child.stderr.on('end', flushStderr);
+
   const timer = setTimeout(() => {
     state.stopped = true;
+    state.stopReason = 'timeout';
+    state.timedOut = true;
     try { process.kill(-child.pid, 'SIGTERM'); } catch { /* gone */ }
     push('Таймаут выполнения; процесс остановлен');
   }, maxTurns >= 20 ? 20 * 60 * 1000 : 8 * 60 * 1000);
   const exit = await new Promise((resolve) => {
-    child.on('exit', (code, signal) => resolve({ code, signal }));
-    child.on('error', (err) => resolve({ code: null, signal: err.message }));
+    child.once('close', (code, signal) => resolve({ code, signal }));
+    child.once('error', (err) => resolve({ code: null, signal: '', spawnError: err }));
   });
   clearTimeout(timer);
+  flushStdout();
+  flushStderr();
   processes.delete(runId);
   try { await fsp.rm(promptFile, { force: true }); } catch { /* temp cleanup */ }
-  if (state.stopped || exit.signal === 'SIGTERM') throw Object.assign(new Error('Выполнение остановлено'), { code: 'STOPPED', log: state.log });
-  if (exit.code !== 0) throw Object.assign(new Error(`Hermes завершился с кодом ${exit.code ?? exit.signal}. ${state.error || 'Смотрите журнал.'}`), { log: state.log });
+  state.exitCode = exit.code;
+  state.exitSignal = exit.signal || '';
+  if (exit.spawnError) state.structuredError = sanitizeDiagnostic(exit.spawnError.message, 2500);
+  if (state.stopped && state.stopReason === 'owner') {
+    throw Object.assign(new Error('Выполнение остановлено'), { code: 'STOPPED', log: state.log });
+  }
+  if (state.timedOut || exit.code !== 0) {
+    const diagnosis = classifyHermesFailure({
+      exitCode: exit.code,
+      signal: exit.signal,
+      timedOut: state.timedOut,
+      maxTurns,
+      resultEvent: state.resultEvent,
+      errorEvent: state.structuredError ? { error: state.structuredError } : null,
+      stderrText: state.stderrText,
+      malformedLines: state.malformedLines,
+    });
+    push(`diagnostic: ${diagnosis.code}`);
+    for (const line of diagnosticSummary({
+      exitCode: exit.code,
+      signal: exit.signal,
+      timedOut: state.timedOut,
+      maxTurns,
+      malformedLines: state.malformedLines,
+      lineOverflow: state.lineOverflow,
+      stderrText: state.stderrText,
+      structuredError: state.structuredError,
+      sessionId: state.sessionId || '',
+      effectiveModel: state.effectiveModel || model,
+    }).split('\n')) push(line);
+    throw Object.assign(new Error(diagnosis.message), {
+      code: diagnosis.code,
+      hint: diagnosis.hint,
+      log: state.log,
+      diagnostics: diagnosis,
+    });
+  }
   return {
     text: (state.result || state.text || '').trim(),
     log: state.log,
@@ -361,7 +458,7 @@ export async function planWithHermes({ discovery, model, effort, context, task, 
   const prompt = `${context}\n\n${screenshotSection ? `${screenshotSection}\n\n` : ''}# OWNER TASK\n${task ? `${task.title}\n${task.description}` : 'Задача не указана.'}\n\n# MODE: PLAN ONLY\nYou are preparing an implementation plan, not editing code. This run is in an isolated snapshot at ${cwd}. Do not modify any file, do not commit, do not push, do not deploy. Inspect only if necessary. Return a concise plan in Russian with these headings:\n1. Цель и границы\n2. Файлы и изменения\n3. Риски и Template Lock\n4. Проверка и acceptance\n5. Что НЕ будет изменено\nEnd with the exact line: PLAN_ONLY\n`;
   const result = await runHermesProcess({
     binary: discovery.executable, prompt, cwd, model: selected.id, effort,
-    maxTurns: attachments.length ? 16 : 8, runId, onLog, onPid, imagePaths,
+    maxTurns: attachments.length ? 40 : 16, runId, onLog, onPid, imagePaths,
   });
   assertVisionEvidence(result, imagePaths);
   const after = await readRepoState(cwd);
@@ -394,6 +491,7 @@ export function stopRun(runId) {
   const state = processes.get(runId);
   if (!state) return false;
   state.stopped = true;
+  state.stopReason = 'owner';
   try { process.kill(-state.child.pid, 'SIGTERM'); } catch { /* already gone */ }
   setTimeout(() => {
     try { process.kill(-state.child.pid, 'SIGKILL'); } catch { /* already gone */ }

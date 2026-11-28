@@ -2317,6 +2317,58 @@ function agentHtml(project, data) {
   </div>`;
 }
 
+function safeAgentLog(run, maxLines = 40) {
+  return (run.log || []).slice(-maxLines).map((entry) => {
+    let message = String(entry.message || '').replace(/\s+/g, ' ').trim();
+    message = message.replace(/data:image\/[^;,\s]+;base64,[A-Za-z0-9+/=]+/gi, '[image data redacted]');
+    if (message.length > 700) message = `${message.slice(0, 700)}…`;
+    const at = entry.at ? `${new Date(entry.at).toLocaleString('ru-RU')} ` : '';
+    return `${at}${message}`;
+  }).join('\n');
+}
+
+function agentDiagnosticReport(run) {
+  const task = (S.agent.tasks || []).find((t) => t.id === run.task_id);
+  return [
+    'SAPUN Site Studio — диагностический отчёт AI-разработчика',
+    `Run: ${run.id || '—'}`,
+    `Task: ${run.task_id || '—'}${task?.title ? ` · ${task.title}` : ''}`,
+    `Status: ${run.status || '—'}${run.phase ? ` / ${run.phase}` : ''}`,
+    `Runner: ${run.runner || '—'}`,
+    `Requested model: ${run.requested_model || '—'}`,
+    `Effective model: ${run.effective_model || 'не подтверждено'}`,
+    `Requested effort: ${run.requested_effort || '—'}`,
+    `Created: ${run.created_at || '—'}`,
+    `Finished: ${run.finished_at || '—'}`,
+    `Error: ${run.error || '—'}`,
+    '',
+    'Safe technical log:',
+    safeAgentLog(run, 80) || '—',
+  ].join('\n');
+}
+
+function agentPlanErrorHtml(run) {
+  let reason = String(run.error || '').trim();
+  reason = reason.replace(/\s*Смотрите журнал\.?/ig, '').trim();
+  if (reason.length > 280) reason = `${reason.slice(0, 280)}…`;
+  if (!reason) reason = 'Hermes завершился без готового плана.';
+  return `<div class="agent-error-card" role="alert">
+    <div class="kicker">План не подготовлен</div>
+    <h3>Hermes не завершил подготовку плана</h3>
+    <p class="agent-error-reason"><strong>${esc(reason)}</strong></p>
+    <p>Описание задачи и прикреплённые скриншоты сохранены. Studio не применял изменений к исходному коду проекта и опубликованному сайту.</p>
+    <p class="hint">Что делать дальше: проверьте текст задачи и техническую причину ниже, затем повторите подготовку плана. Это создаст отдельный запуск Hermes; одобрение плана по-прежнему останется отдельным действием.</p>
+    <div class="chip-row">
+      <button class="btn btn-accent btn-sm" data-agent-retry-plan>Повторить подготовку плана</button>
+      <button class="btn btn-ghost btn-sm" data-copy-diagnostics data-run-id="${esc(run.id)}">Скопировать диагностический отчёт</button>
+    </div>
+    <details class="agent-diagnostics">
+      <summary>Показать техническую диагностику</summary>
+      <pre>${esc(agentDiagnosticReport(run))}</pre>
+    </details>
+  </div>`;
+}
+
 function agentRunHtml(run, tasks, preview = null) {
   const task = tasks.find((t) => t.id === run.task_id);
   const approvedPlan = task?.plan_md || (run.status === 'PLANNED' || run.status === 'APPROVED' ? run.result_md : '');
@@ -2327,10 +2379,11 @@ function agentRunHtml(run, tasks, preview = null) {
   const canApply = run.status === 'ACCEPTED' && task?.status === 'ACCEPTED';
   const canPreview = ['REVIEW', 'ACCEPTED', 'COMPLETED'].includes(run.status);
   const usage = run.usage || {};
+  const isPlanError = run.status === 'ERROR' && String(run.phase || '').toLowerCase() === 'plan';
   return `<div class="agent-run">
     <div class="toolbar"><div><div class="chip-row"><span class="badge ${run.status === 'ERROR' ? 'err' : ['REVIEW', 'ACCEPTED', 'COMPLETED', 'RELEASED'].includes(run.status) ? 'ok' : 'accent'}">${esc(run.status)}</span>${run.phase && run.phase.toLowerCase() !== run.status.toLowerCase() ? `<span class="badge">${esc(run.phase)}</span>` : ''}<span class="badge">${esc(run.runner)}</span>${run.commit_sha ? `<span class="badge">${esc(run.commit_sha.slice(0, 12))}</span>` : ''}</div><h3>${esc(task?.title || 'AI run')}</h3></div><span class="hint">${fmtDate(run.created_at)}</span></div>
     <div class="agent-facts"><span>requested: <code>${esc(run.requested_model)}</code> / <code>${esc(run.requested_effort || '—')}</code></span><span>effective: <code>${esc(run.effective_model || 'не подтверждено')}</code></span><span>effort: <code>передано, не подтверждено</code></span></div>
-    ${run.error ? `<p class="runtime-error">${esc(run.error)}</p>` : ''}
+    ${isPlanError ? agentPlanErrorHtml(run) : (run.error ? `<p class="runtime-error">${esc(run.error)}</p>` : '')}
     ${run.status === 'ACCEPTED' ? '<p class="hint"><strong>Работа одобрена, но ещё не интегрирована в source.</strong> Код остаётся в worktree; нажмите «Применить в исходный проект» отдельно.</p>' : ''}
     ${run.status === 'COMPLETED' ? '<p class="hint"><strong>Код интегрирован в source.</strong> Публикация не выполнялась — подтверждённый релиз фиксируется отдельно на вкладке «Релизы».</p>' : ''}
     ${run.status === 'RELEASED' ? '<p class="hint"><strong>Релиз подтверждён и зафиксирован.</strong> Это отдельный шаг после интеграции в source.</p>' : ''}
@@ -2349,7 +2402,7 @@ function agentRunHtml(run, tasks, preview = null) {
       ${canReview ? '<button class="btn btn-ghost btn-sm" id="agent-revise">Вернуть на доработку</button><button class="btn btn-accent btn-sm" id="agent-accept">Одобрить работу</button>' : ''}
       ${canApply ? '<button class="btn btn-accent btn-sm" id="agent-apply">Применить в исходный проект</button>' : ''}
     </div>
-    <details class="agent-log"><summary>Журнал · ${run.log?.length || 0}</summary><pre>${(run.log || []).slice(-80).map((l) => `${esc(l.at || '')} ${esc(l.message || '')}`).join('\n')}</pre></details>
+    ${isPlanError ? '' : `<details class="agent-log"><summary>Технический журнал · ${run.log?.length || 0}</summary><pre>${esc(safeAgentLog(run, 60))}</pre></details>`}
   </div>`;
 }
 
@@ -2394,7 +2447,7 @@ function bindAgentPage(project) {
     S.agent.selectedTaskId = $('#agent-task-select').value;
     renderAgent(project);
   });
-  $('#agent-plan-btn')?.addEventListener('click', async () => {
+  const startPlan = async () => {
     const taskId = $('#agent-task-select').value;
     const description = $('#agent-task-text').value.trim();
     if (taskId) S.agent.drafts[taskId] = description;
@@ -2406,6 +2459,29 @@ function bindAgentPage(project) {
       showAgentJob();
       await pollJob(data.jobId, { onLog: showAgentJobLog, onDone: async () => { toast('План готов'); await routeFresh(); } });
     } catch (err) { toast(err.message, true); await loadAgentPage(project); }
+  };
+  $('#agent-plan-btn')?.addEventListener('click', startPlan);
+  document.querySelectorAll('[data-agent-retry-plan]').forEach((button) => button.addEventListener('click', startPlan));
+  document.querySelectorAll('[data-copy-diagnostics]').forEach((button) => {
+    button.addEventListener('click', async () => {
+      const run = (S.agent.runs || []).find((item) => item.id === button.dataset.runId);
+      if (!run) { toast('Диагностический отчёт не найден', true); return; }
+      const text = agentDiagnosticReport(run);
+      try {
+        await navigator.clipboard.writeText(text);
+        toast('Диагностический отчёт скопирован');
+      } catch {
+        const area = document.createElement('textarea');
+        area.value = text;
+        area.style.position = 'fixed';
+        area.style.opacity = '0';
+        document.body.appendChild(area);
+        area.select();
+        try { document.execCommand('copy'); toast('Диагностический отчёт скопирован'); }
+        catch { toast('Не удалось скопировать отчёт', true); }
+        area.remove();
+      }
+    });
   });
   $('#agent-approve')?.addEventListener('click', async () => {
     const run = (S.agent.runs || [])[0];
