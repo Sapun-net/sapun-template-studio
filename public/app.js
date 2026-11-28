@@ -2344,6 +2344,10 @@ function agentDiagnosticReport(run) {
     `Worktree: ${run.worktree || '—'}`,
     `Commit: ${run.commit_sha || '—'}`,
     `Changed files: ${(run.changed_files || []).length}`,
+    `Technical sessions: ${run.progress?.sessions || 0}`,
+    `Last progress: ${run.progress?.last_progress_at || '—'}`,
+    `Progress target: ${run.progress?.target || run.worktree || '—'}`,
+    `Loop/error code: ${run.progress?.lastErrorCode || '—'}`,
     `Error: ${run.error || '—'}`,
     '',
     'Safe technical log:',
@@ -2383,6 +2387,7 @@ function agentSteps(run, task) {
   const planCurrent = !planDone && ['PLANNING', 'PLANNED'].includes(status);
   const planError = status === 'ERROR' && String(run.phase || '').toLowerCase() === 'plan';
   const executeError = status === 'ERROR' && String(run.phase || '').toLowerCase() === 'execute';
+  const executeStopped = status === 'STOPPED' && String(run.phase || '').toLowerCase() === 'execute';
   const executeRunning = status === 'EXECUTING';
   const executeDone = ['REVIEW', 'ACCEPTED', 'COMPLETED', 'RELEASED'].includes(status);
   const reviewCurrent = status === 'REVIEW';
@@ -2393,7 +2398,7 @@ function agentSteps(run, task) {
   const appliedCurrent = status === 'COMPLETED';
   return [
     { key: 'plan', label: 'План утверждён', detail: planError ? 'План не подготовлен' : (planDone ? 'Утверждение сохранено' : (planCurrent ? 'План подготовлен, ждёт утверждения' : (executeError ? 'Утверждение сохранено' : 'Ожидает плана'))), state: planError ? 'error' : (planDone ? 'done' : (planCurrent ? 'current' : (executeError ? 'done' : 'pending'))) },
-    { key: 'execute', label: 'Разработка', detail: executeError ? (run.worktree ? 'Остановлена ошибкой; worktree сохранён' : 'Остановлена ошибкой; изменений нет') : (executeRunning ? 'Выполняется в изолированном worktree' : (executeDone ? 'Завершена, результат не применялся автоматически' : 'Ожидает утверждения плана')), state: executeError ? 'error' : (executeRunning ? 'current' : (executeDone ? 'done' : 'pending')) },
+    { key: 'execute', label: 'Разработка', detail: executeError ? (run.worktree ? 'Остановлена ошибкой; worktree сохранён' : 'Остановлена ошибкой; изменений нет') : (executeStopped ? 'Остановлена владельцем; worktree сохранён' : (executeRunning ? `Выполняется в изолированном worktree${run.progress?.sessions ? ` · сессия ${run.progress.sessions}` : ''}` : (executeDone ? 'Завершена, результат не применялся автоматически' : 'Ожидает утверждения плана'))), state: executeError ? 'error' : (executeRunning ? 'current' : (executeDone ? 'done' : 'pending')) },
     { key: 'review', label: 'Изменения готовы к просмотру', detail: reviewCurrent ? 'Проверьте файлы и preview' : (reviewDone ? 'Результат проверен' : 'Ожидает изменений'), state: reviewCurrent ? 'current' : (reviewDone ? 'done' : 'pending') },
     { key: 'accepted', label: 'Результат одобрен', detail: acceptedCurrent ? 'Ожидает отдельного решения владельца' : (acceptedDone ? 'Одобрение сохранено' : 'Ожидает проверки'), state: acceptedCurrent ? 'current' : (acceptedDone ? 'done' : 'pending') },
     { key: 'applied', label: 'Применён к локальному проекту или опубликован', detail: status === 'RELEASED' ? 'Релиз подтверждён отдельно' : (appliedDone ? 'Применён к локальному source' : 'Ожидает отдельного применения'), state: appliedDone ? 'done' : (appliedCurrent ? 'current' : 'pending') },
@@ -2402,6 +2407,21 @@ function agentSteps(run, task) {
 
 function agentStepsHtml(run, task) {
   return `<ol class="agent-steps">${agentSteps(run, task).map((step, index) => `<li class="agent-step is-${step.state}" data-step="${step.key}"><span class="agent-step-index">${step.state === 'done' ? '✓' : (step.state === 'error' ? '!' : index + 1)}</span><div><strong>${esc(step.label)}</strong><span>${esc(step.detail)}</span></div></li>`).join('')}</ol>`;
+}
+
+function agentProgressHtml(run) {
+  const progress = run.progress || {};
+  const sessions = progress.sessions === undefined || progress.sessions === null ? 'не зафиксировано' : String(progress.sessions);
+  const knownChanged = progress.changedCount ?? (Array.isArray(run.changed_files) && run.changed_files.length ? run.changed_files.length : null);
+  const changed = knownChanged === null || knownChanged === undefined ? 'не зафиксировано' : String(knownChanged);
+  const last = progress.last_progress_at ? fmtDate(progress.last_progress_at) : 'ещё не зафиксирован';
+  return `<div class="agent-progress">
+    <span><strong>Технических сессий:</strong> ${esc(sessions)}</span>
+    <span><strong>Изменено файлов:</strong> ${esc(changed)}</span>
+    <span><strong>Последний прогресс:</strong> ${esc(last)}</span>
+    ${progress.target ? `<span><strong>Текущий target:</strong> <code>${esc(progress.target)}</code></span>` : ''}
+    ${progress.lastError ? `<span><strong>Последняя техническая ошибка:</strong> ${esc(String(progress.lastError).slice(0, 240))}</span>` : ''}
+  </div>`;
 }
 
 function executionErrorReason(run) {
@@ -2414,19 +2434,21 @@ function executionErrorReason(run) {
   return reason;
 }
 
-function agentExecutionErrorHtml(run) {
+function agentExecutionErrorHtml(run, canResume = false) {
   return `<div class="agent-error-card agent-execution-error" role="alert">
     <div class="kicker">Разработка завершилась ошибкой</div>
     <h3>План сохранён, но результат не принят</h3>
     <p class="agent-error-reason"><strong>${esc(executionErrorReason(run))}</strong></p>
     <p>План задачи и исходные материалы сохранены. Studio не применяла изменения к source, не публиковала сайт и не удаляла worktree.</p>
-    <p class="hint">${run.worktree ? 'В изолированном worktree могут остаться незавершённые изменения. Их можно только посмотреть; кнопки автоматического применения здесь нет.' : 'Изменений в worktree нет: разработка не успела создать рабочую копию.'}</p>
+    <p class="hint">${run.worktree ? 'В изолированном worktree могут остаться незавершённые изменения. Их можно посмотреть или продолжить разработку с того же места; новые worktree не создаются.' : 'Изменений в worktree нет: разработка не успела создать рабочую копию.'}</p>
+    ${agentProgressHtml(run)}
     <div class="chip-row">
       ${run.worktree ? `<button class="btn btn-accent btn-sm" data-agent-inspect="${esc(run.id)}">Проверить сохранившиеся изменения</button>` : ''}
+      ${canResume ? `<button class="btn btn-accent btn-sm" data-agent-resume="${esc(run.id)}">Продолжить разработку</button>` : ''}
       <button class="btn btn-ghost btn-sm" data-copy-diagnostics data-run-id="${esc(run.id)}">Скопировать диагностический отчёт</button>
     </div>
     <div id="agent-inspect-result" class="agent-inspect-result" data-run-id="${esc(run.id)}"></div>
-    <p class="hint">Повторный запуск не выполняется автоматически. Это отдельное решение владельца и новый AI-вызов.</p>
+    <p class="hint">Продолжение использует тот же worktree, утверждённый план и выбранные модель/effort. Studio не повторяет уже завершённые действия и не создаёт новый worktree.</p>
     <details class="agent-diagnostics">
       <summary>Показать техническую диагностику</summary>
       <pre>${esc(agentDiagnosticReport(run))}</pre>
@@ -2513,6 +2535,9 @@ function agentRunHtml(run, tasks, preview = null) {
   const canReview = run.status === 'REVIEW' && task?.status === 'REVIEW';
   const canApply = run.status === 'ACCEPTED' && task?.status === 'ACCEPTED';
   const canPreview = ['REVIEW', 'ACCEPTED', 'COMPLETED'].includes(run.status);
+  const canResume = ['ERROR', 'STOPPED'].includes(run.status)
+    && String(run.phase || '').toLowerCase() === 'execute'
+    && task?.status === 'APPROVED' && Boolean(run.worktree) && Boolean(task?.plan_md || run.result_md);
   const usage = run.usage || {};
   const statusLabel = runStatusLabel(run);
   const statusKind = run.status === 'ERROR' ? 'err' : (isSuccessfulResult ? 'ok' : 'accent');
@@ -2521,9 +2546,10 @@ function agentRunHtml(run, tasks, preview = null) {
     <div class="toolbar"><div><div class="chip-row"><span class="badge ${statusKind}">${esc(statusLabel)}</span><span class="badge">${esc(runPhaseLabel(run))}</span><span class="badge">${esc(run.runner)}</span>${run.commit_sha ? `<span class="badge">${esc(run.commit_sha.slice(0, 12))}</span>` : ''}</div><h3>${esc(task?.title || 'AI run')}</h3></div><span class="hint">${fmtDate(run.created_at)}</span></div>
     <div class="agent-facts"><span>модель: <code>${esc(run.requested_model)}</code> · усилие: <code>${esc(run.requested_effort || '—')}</code></span><span>фактическая модель: <code>${esc(run.effective_model || 'не подтверждена')}</code></span><span>запуск: <code>${esc(fmtDate(run.created_at))}</code>${run.finished_at ? ` · завершён: <code>${esc(fmtDate(run.finished_at))}</code>` : ''}${elapsed ? ` · длительность: <code>${esc(elapsed)}</code>` : ''}</span></div>
     ${agentStepsHtml(run, task)}
-    ${isExecutionError ? agentExecutionErrorHtml(run) : (isPlanError ? agentPlanErrorHtml(run) : '')}
+    ${isExecutionError ? agentExecutionErrorHtml(run, canResume) : (isPlanError ? agentPlanErrorHtml(run) : '')}
     ${run.status === 'PLANNING' ? '<p class="hint"><strong>Подготовка плана.</strong> Это ещё не разработка: изменения в source не вносятся.</p>' : ''}
-    ${run.status === 'EXECUTING' ? '<p class="hint"><strong>Разработка выполняется в изолированном worktree.</strong> Source и runtime проекта не изменяются до отдельного применения.</p>' : ''}
+    ${run.status === 'EXECUTING' ? `<p class="hint"><strong>Разработка выполняется в изолированном worktree.</strong> Studio продолжит в новой технической сессии, если Hermes завершит текущую по своему внутреннему лимиту; повторное утверждение не требуется.</p>${agentProgressHtml(run)}` : ''}
+    ${run.status === 'STOPPED' ? `<p class="hint"><strong>Разработка остановлена.</strong> Worktree и утверждённый план сохранены. Продолжение — отдельное решение владельца.</p>${agentProgressHtml(run)}` : ''}
     ${isSuccessfulResult ? agentCompletionReportHtml(run, task) : ''}
     ${run.status === 'ACCEPTED' ? '<p class="hint"><strong>Работа одобрена, но ещё не интегрирована в source.</strong> Код остаётся в worktree; нажмите «Применить в исходный проект» отдельно.</p>' : ''}
     ${run.status === 'COMPLETED' ? '<p class="hint"><strong>Код интегрирован в source.</strong> Публикация не выполнялась — подтверждённый релиз фиксируется отдельно на вкладке «Релизы».</p>' : ''}
@@ -2538,6 +2564,7 @@ function agentRunHtml(run, tasks, preview = null) {
     <div class="chip-row task-actions">
       ${canApprove ? `<button class="btn btn-accent btn-sm" id="agent-approve">Утвердить план</button>` : ''}
       ${canExecute ? `<button class="btn btn-accent btn-sm" id="agent-execute">Запустить разработку</button>` : ''}
+      ${run.status === 'STOPPED' && canResume ? `<button class="btn btn-accent btn-sm" data-agent-resume="${esc(run.id)}">Продолжить разработку</button>` : ''}
       ${['PLANNING', 'EXECUTING'].includes(run.status) ? '<button class="btn btn-ghost btn-sm" id="agent-stop">Остановить</button>' : ''}
       ${canReview ? '<button class="btn btn-ghost btn-sm" id="agent-revise">Вернуть на доработку</button><button class="btn btn-accent btn-sm" id="agent-accept">Одобрить работу</button>' : ''}
       ${canApply ? '<button class="btn btn-accent btn-sm" id="agent-apply">Применить в исходный проект</button>' : ''}
@@ -2654,6 +2681,23 @@ function bindAgentPage(project) {
   });
   document.querySelectorAll('[data-agent-inspect]').forEach((button) => {
     button.addEventListener('click', () => loadAgentInspection(project, button.dataset.agentInspect, button));
+  });
+  document.querySelectorAll('[data-agent-resume]').forEach((button) => {
+    button.addEventListener('click', async () => {
+      const runId = button.dataset.agentResume;
+      if (!runId) return;
+      button.disabled = true;
+      try {
+        const data = await api(`/api/projects/${project.id}/agent/resume`, { method: 'POST', body: { runId } });
+        toast('Продолжаю разработку в сохранённом worktree');
+        showAgentJob();
+        await pollJob(data.jobId, { onLog: showAgentJobLog, onDone: async () => { toast('Изменения готовы к проверке'); await routeFresh(); } });
+      } catch (err) {
+        button.disabled = false;
+        toast(err.message, true);
+        await loadAgentPage(project);
+      }
+    });
   });
   $('#agent-approve')?.addEventListener('click', async () => {
     const run = (S.agent.runs || [])[0];

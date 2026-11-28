@@ -1,4 +1,6 @@
 import path from 'node:path';
+import crypto from 'node:crypto';
+import fsp from 'node:fs/promises';
 import { execFileP, ensureDir, id, slugify } from './util.js';
 import { inspectRepo } from './project-memory.js';
 
@@ -63,6 +65,47 @@ export async function statusWorktree(worktree, baseHead = '') {
   const diffStat = (await git(worktree, ['diff', '--stat', baseHead || 'HEAD'], { allowFailure: true })).output;
   const stagedStat = (await git(worktree, ['diff', '--stat', '--cached'], { allowFailure: true })).output;
   return { files: allFiles, worktreeChanges: files, head, baseHead, diffStat: [diffStat, stagedStat].filter(Boolean).join('\n') };
+}
+
+/**
+ * A progress signal based on repository state, not on turn/token/time budgets.
+ * It includes the diff and the stat metadata of untracked files so repeated
+ * no-op sessions can be detected without imposing a maximum amount of work.
+ */
+export async function worktreeFingerprint(worktree, baseHead = '') {
+  const status = await git(worktree, ['status', '--porcelain=v1'], { allowFailure: true });
+  const diff = await git(worktree, ['diff', '--binary', baseHead || 'HEAD'], { allowFailure: true });
+  const head = await git(worktree, ['rev-parse', 'HEAD'], { allowFailure: true });
+  const untracked = status.output.split('\n')
+    .filter((line) => line.startsWith('?? '))
+    .map((line) => line.slice(3).trim().replace(/^"|"$/g, ''));
+  const untrackedMeta = [];
+  for (const file of untracked) {
+    const st = await fsp.lstat(path.join(worktree, file)).catch(() => null);
+    if (st) untrackedMeta.push(`${file}:${st.size}:${st.mtimeMs}`);
+  }
+  const digest = crypto.createHash('sha256')
+    .update(head.output)
+    .update('\0')
+    .update(status.output)
+    .update('\0')
+    .update(diff.output)
+    .update('\0')
+    .update(untrackedMeta.join('\n'))
+    .digest('hex');
+  return { digest, head: head.output, files: status.output ? status.output.split('\n').filter(Boolean).length : 0, diffStat: (await git(worktree, ['diff', '--stat', baseHead || 'HEAD'], { allowFailure: true })).output };
+}
+
+export async function worktreeProgressSummary(worktree, baseHead = '') {
+  const state = await statusWorktree(worktree, baseHead);
+  const fingerprint = await worktreeFingerprint(worktree, baseHead);
+  return {
+    fingerprint: fingerprint.digest,
+    head: state.head,
+    files: state.files.map((f) => f.path).slice(0, 200),
+    changedCount: state.files.length,
+    diffStat: state.diffStat,
+  };
 }
 
 export async function commitWorktree(worktree, message, baseHead = '') {

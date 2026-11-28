@@ -162,6 +162,8 @@ GET  /api/jobs/:jobId
 2. Модели и `effort` приходят из ответа DeepSeek, а не из захардкоженного списка. Если у модели нет `supported_levels`, UI показывает **«Не поддерживается»**.
 3. **«Подготовить план»** — единственный AI-вызов до утверждения. План сохраняется в задаче. Открытие страницы не вызывает модель.
 4. Владелец отдельно нажимает **«Утвердить план»**, затем **«Запустить разработку»**. Изменения выполняются в новом Git worktree/ветке; исходная рабочая копия и её runtime не меняются.
+4a. **Studio не задаёт собственных лимитов шагов, времени, API-вызовов, токенов, файлов или стоимости.** `--max-turns` и `--run-budget` не передаются. Если установленный Hermes завершает техническую сессию по своему внутреннему лимиту, Studio автоматически продолжает в новой сессии в том же worktree с тем же утверждённым планом, моделью и effort; повторное подтверждение владельца не требуется. Фактический usage показывается только справочно.
+4b. Единственные ограничители — защита от зацикливания без реального прогресса (`LOOP_DETECTED`; прогресс определяется по Git diff/status, а не по числу шагов или времени) и запрет выходить за пределы привязанного worktree проекта. Кнопка **«Остановить»** работает в любой момент; после ошибки/остановки доступна **«Продолжить разработку»** с того же места. `POST /api/projects/:id/agent/resume {runId}` не создаёт новый worktree и не требует нового плана.
 5. После выполнения студия показывает журнал, commit, changed files и **«Запустить проект с AI-изменениями»** на вкладке «Проект» или в run (отдельный preview на `127.0.0.1:4900–4999`). Это тот же проект, но отдельная ветка, поэтому source runtime не затрагивается.
 6. **«Одобрить работу»** переводит задачу в `ACCEPTED`: код остаётся в отдельном worktree, source и его память не меняются, никаких заявлений о внедрении нет.
 7. **«Применить в исходный проект»** — отдельное действие владельца: выбранные изменённые файлы переносятся из reviewed commit в source, создаётся integration-коммит, затем память source фиксирует `COMPLETED` и applied SHA. Push, merge, deploy и публикация не выполняются.
@@ -181,8 +183,9 @@ POST /api/projects/:id/tasks/:taskId/attachments
 GET|PATCH|DELETE /api/projects/:id/tasks/:taskId/attachments/:attachmentId
 GET  /api/projects/:id/agent             POST /api/projects/:id/agent/discover
 POST /api/projects/:id/agent/plan        POST /api/projects/:id/agent/execute
-POST /api/projects/:id/agent/stop        POST /api/projects/:id/agent/preview
-POST /api/projects/:id/agent/preview/stop
+POST /api/projects/:id/agent/resume      POST /api/projects/:id/agent/stop
+GET  /api/projects/:id/agent/runs/:runId/inspect
+POST /api/projects/:id/agent/preview     POST /api/projects/:id/agent/preview/stop
 GET  /api/projects/:id/releases          POST /api/projects/:id/releases
 ```
 

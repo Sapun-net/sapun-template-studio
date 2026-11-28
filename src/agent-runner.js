@@ -5,7 +5,8 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { execFileP, ensureDir, nowIso } from './util.js';
 import { readRepoState } from './project-memory.js';
-import { Utf8LineBuffer, parseJsonLine, classifyHermesFailure, diagnosticSummary, sanitizeDiagnostic } from './hermes-stream.js';
+import { Utf8LineBuffer, parseJsonLine, classifyHermesFailure, diagnosticSummary, sanitizeDiagnostic, isResumableFailure } from './hermes-stream.js';
+import { worktreeFingerprint, worktreeProgressSummary } from './worktree.js';
 
 const CACHE_TTL_MS = 10 * 60 * 1000;
 const cache = new Map();
@@ -243,32 +244,35 @@ function toolResultSize(event) {
   try { return JSON.stringify(value).length; } catch { return 0; }
 }
 
-export async function runHermesProcess({ binary, prompt, cwd, model, effort, maxTurns, phase = 'plan', runId, onLog, onPid, imagePaths = [] }) {
+export async function runHermesProcess({ binary, prompt, cwd, model, effort, phase = 'plan', runId, onLog, onPid, imagePaths = [] }) {
   const validImages = await validateImagePaths(imagePaths);
   const tempDir = ensureDir(path.join(os.homedir(), '.hermes', 'cache', 'sapun-agent-prompts'));
   const promptFile = path.join(tempDir, `${runId}-${Date.now()}.txt`);
   await fsp.writeFile(promptFile, prompt, 'utf8');
+  const toolsets = ['terminal', 'file', 'code_execution', ...(validImages.length ? ['vision'] : [])];
   const args = [
     'chat', '--query-file', promptFile, '--oneshot', '--quiet', '--format', 'stream-json',
     '--model', model, '--provider', 'deepseek', '--reasoning', effort,
-    '--max-turns', String(maxTurns), '--in', cwd, '--source', 'tool',
+    '--toolsets', toolsets.join(','), '--in', cwd, '--source', 'tool',
   ];
+  // Deliberately no --max-turns and no --run-budget: those are Studio-created
+  // limits. Hermes may still apply its own configured session limit; the
+  // execution loop below continues in a new technical session when that happens.
   // The Hermes gateway CLI rejects the TUI-only --image option. The supported
   // route is the real vision_analyze tool: it loads each explicit local file
   // into the model context through Hermes' native vision path (or the
   // configured auxiliary vision model when native attachment is unavailable).
-  if (validImages.length) args.push('--toolsets', 'terminal,file,code_execution,vision');
   const child = spawn(binary, args, {
     cwd, env: cleanEnv(), detached: true, stdio: ['ignore', 'pipe', 'pipe'],
   });
   const state = {
     child, pid: child.pid, text: '', result: null, error: '', stopped: false, stopReason: '', log: [],
-    maxTurns, phase, exitCode: null, exitSignal: '', timedOut: false,
+    phase, exitCode: null, exitSignal: '', timedOut: false,
     structuredError: '', resultEvent: null, malformedLines: 0, lineOverflow: 0,
     stderrLines: [], stderrText: '',
     imageInputs: validImages.length, nativeImages: 0, visionCalls: 0,
     visionPaths: new Set(), analyzedImages: new Set(), failedVisionImages: new Set(),
-    visionByCallId: new Map(),
+    visionByCallId: new Map(), sessionId: '', effectiveModel: '', tokens: null,
   };
   processes.set(runId, state);
   onPid?.(child.pid);
@@ -379,18 +383,10 @@ export async function runHermesProcess({ binary, prompt, cwd, model, effort, max
   });
   child.stderr.on('end', flushStderr);
 
-  const timer = setTimeout(() => {
-    state.stopped = true;
-    state.stopReason = 'timeout';
-    state.timedOut = true;
-    try { process.kill(-child.pid, 'SIGTERM'); } catch { /* gone */ }
-    push('Таймаут выполнения; процесс остановлен');
-  }, maxTurns >= 20 ? 20 * 60 * 1000 : 8 * 60 * 1000);
   const exit = await new Promise((resolve) => {
     child.once('close', (code, signal) => resolve({ code, signal }));
     child.once('error', (err) => resolve({ code: null, signal: '', spawnError: err }));
   });
-  clearTimeout(timer);
   flushStdout();
   flushStderr();
   processes.delete(runId);
@@ -406,8 +402,7 @@ export async function runHermesProcess({ binary, prompt, cwd, model, effort, max
       phase,
       exitCode: exit.code,
       signal: exit.signal,
-      timedOut: state.timedOut,
-      maxTurns,
+      timedOut: false,
       resultEvent: state.resultEvent,
       errorEvent: state.structuredError ? { error: state.structuredError } : null,
       stderrText: state.stderrText,
@@ -418,8 +413,7 @@ export async function runHermesProcess({ binary, prompt, cwd, model, effort, max
       phase,
       exitCode: exit.code,
       signal: exit.signal,
-      timedOut: state.timedOut,
-      maxTurns,
+      timedOut: false,
       malformedLines: state.malformedLines,
       lineOverflow: state.lineOverflow,
       stderrText: state.stderrText,
@@ -432,6 +426,12 @@ export async function runHermesProcess({ binary, prompt, cwd, model, effort, max
       hint: diagnosis.hint,
       log: state.log,
       diagnostics: diagnosis,
+      resumable: diagnosis.resumable === true,
+      phase,
+      sessionId: state.sessionId || '',
+      text: (state.result || state.text || '').trim(),
+      tokens: state.tokens || null,
+      effectiveModel: state.effectiveModel || model,
     });
   }
   return {
@@ -440,6 +440,8 @@ export async function runHermesProcess({ binary, prompt, cwd, model, effort, max
     effectiveModel: state.effectiveModel || model,
     tokens: state.tokens || null,
     pid: state.pid,
+    sessionId: state.sessionId || '',
+    phase,
     images: {
       requested: validImages.length, native: state.nativeImages, visionCalls: state.visionCalls,
       analyzedPaths: [...state.analyzedImages], failedPaths: [...state.failedVisionImages],
@@ -460,7 +462,7 @@ export async function planWithHermes({ discovery, model, effort, context, task, 
   const prompt = `${context}\n\n${screenshotSection ? `${screenshotSection}\n\n` : ''}# OWNER TASK\n${task ? `${task.title}\n${task.description}` : 'Задача не указана.'}\n\n# MODE: PLAN ONLY\nYou are preparing an implementation plan, not editing code. This run is in an isolated snapshot at ${cwd}. Do not modify any file, do not commit, do not push, do not deploy. Inspect only if necessary. Return a concise plan in Russian with these headings:\n1. Цель и границы\n2. Файлы и изменения\n3. Риски и Template Lock\n4. Проверка и acceptance\n5. Что НЕ будет изменено\nEnd with the exact line: PLAN_ONLY\n`;
   const result = await runHermesProcess({
     binary: discovery.executable, prompt, cwd, model: selected.id, effort,
-    maxTurns: attachments.length ? 40 : 16, phase: 'plan', runId, onLog, onPid, imagePaths,
+    phase: 'plan', runId, onLog, onPid, imagePaths,
   });
   assertVisionEvidence(result, imagePaths);
   const after = await readRepoState(cwd);
@@ -475,21 +477,78 @@ export async function planWithHermes({ discovery, model, effort, context, task, 
   return result;
 }
 
-export async function executeWithHermes({ discovery, model, effort, context, task, plan, worktree, runId, onLog, onPid, attachments = [] }) {
+const stoppedRuns = new Set();
+
+export async function executeWithHermes({ discovery, model, effort, context, task, plan, worktree, baseHead = '', runId, onLog, onPid, attachments = [], onProgress, shouldStop, initialSessions = 0 }) {
   const selected = validateSelection(discovery, { model, effort });
   validateVisionSelection(discovery, { model: selected.id, attachmentCount: attachments.length });
   const imagePaths = attachments.map((a) => a.path).filter(Boolean);
   const screenshotSection = attachmentPrompt(attachments);
-  const prompt = `${context}\n\n${screenshotSection ? `${screenshotSection}\n\n` : ''}# OWNER TASK\n${task ? `${task.title}\n${task.description}` : ''}\n\n# APPROVED PLAN\n${plan}\n\n# MODE: EXECUTE APPROVED PLAN ONLY\nРаботай только в текущем worktree (${worktree}). Реализуй ровно утверждённый план. Не меняй защищённую композицию Template Lock без отдельного решения владельца. Не делай commit, push, merge, deploy и не запускай production-команды. Не изменяй файлы за пределами worktree. Верни краткий отчёт: что изменено, какие файлы, как проверено, остаточные риски.`;
-  const result = await runHermesProcess({
-    binary: discovery.executable, prompt, cwd: worktree, model: selected.id, effort,
-    maxTurns: 24, phase: 'execute', runId, onLog, onPid, imagePaths,
-  });
-  assertVisionEvidence(result, imagePaths);
-  return result;
+  const firstProgress = await worktreeProgressSummary(worktree, baseHead);
+  let lastFingerprint = firstProgress.fingerprint;
+  let previousError = '';
+  let previousText = '';
+  let stalled = 0;
+  let session = Number(initialSessions) || 0;
+  const sessionLog = [];
+  stoppedRuns.delete(runId);
+
+  while (true) {
+    if (stoppedRuns.has(runId) || shouldStop?.()) {
+      throw Object.assign(new Error('Выполнение остановлено владельцем'), { code: 'STOPPED', log: [] });
+    }
+    session += 1;
+    const current = await worktreeProgressSummary(worktree, baseHead);
+    const continuation = session === 1 ? '' : `\n\n# CONTINUATION SESSION ${session}\nЭто продолжение уже разрешённой задачи, а не новый запуск. Не начинай план заново и не создавай новый worktree. Продолжай с текущего состояния worktree. Сохранены: утверждённый план, модель ${selected.id}, effort ${effort}, все файлы и незавершённые пункты.\nПредыдущая техническая сессия завершилась: ${previousError || 'по внутреннему лимиту Hermes'}.\nWorktree: ${worktree}\nBranch/HEAD: ${current.head}\nИзменено файлов сейчас: ${current.changedCount}.\nКраткий результат предыдущей сессии: ${previousText || 'см. фактическое состояние файлов выше'}.\nПродолжай выполнение с этого места; не повторяй уже выполненные действия.`;
+    const prompt = `${context}\n\n${screenshotSection ? `${screenshotSection}\n\n` : ''}# OWNER TASK\n${task ? `${task.title}\n${task.description}` : ''}\n\n# APPROVED PLAN\n${plan}\n\n# MODE: EXECUTE APPROVED PLAN ONLY\nРаботай только в текущем worktree (${worktree}). Реализуй ровно утверждённый план. Не меняй защищённую композицию Template Lock без отдельного решения владельца. Не делай commit, push, merge, deploy и не запускай production-команды. Не изменяй файлы за пределами worktree. Верни краткий отчёт: что изменено, какие файлы, как проверено, остаточные риски.${continuation}`;
+    onLog?.({ at: nowIso(), message: session === 1 ? `session ${session}: execute in ${worktree}` : `session ${session}: continuation in the same worktree; ${current.changedCount} changed files` });
+    try {
+      const result = await runHermesProcess({
+        binary: discovery.executable, prompt, cwd: worktree, model: selected.id, effort,
+        phase: 'execute', runId, onLog, onPid, imagePaths,
+      });
+      assertVisionEvidence(result, imagePaths);
+      return { ...result, sessions: session, sessionLog };
+    } catch (err) {
+      if (err.code === 'STOPPED' || stoppedRuns.has(runId)) throw err;
+      const after = await worktreeProgressSummary(worktree, baseHead);
+      const progressed = after.fingerprint !== lastFingerprint;
+      lastFingerprint = after.fingerprint;
+      stalled = progressed ? 0 : stalled + 1;
+      sessionLog.push({ session, at: nowIso(), code: err.code || 'ERROR', progressed, changedCount: after.changedCount });
+      onProgress?.({
+        session,
+        sessions: session,
+        progressed,
+        changedCount: after.changedCount,
+        files: after.files,
+        diffStat: after.diffStat,
+        fingerprint: after.fingerprint,
+        lastError: err.message || String(err),
+        stalled,
+      });
+      if (!isResumableFailure(err)) {
+        throw Object.assign(err, { sessions: session, sessionLog, progress: after });
+      }
+      if (stalled >= 2) {
+        throw Object.assign(new Error('Похоже на зацикливание: техническая сессия не изменила worktree и повторяет одну и ту же ошибку. Разработка остановлена, чтобы не повторять бесполезные действия.'), {
+          code: 'LOOP_DETECTED',
+          hint: 'Проверьте blocker и сохранённые изменения; продолжение возможно только после устранения причины.',
+          log: err.log || [],
+          sessions: session,
+          progress: after,
+          lastError: err.message || String(err),
+        });
+      }
+      previousError = err.message || String(err);
+      previousText = String(err.text || '').slice(-6000);
+      onLog?.({ at: nowIso(), message: `session ${session}: technical session limit (${err.code}); continuing in a new session` });
+    }
+  }
 }
 
 export function stopRun(runId) {
+  stoppedRuns.add(runId);
   const state = processes.get(runId);
   if (!state) return false;
   state.stopped = true;
@@ -503,6 +562,10 @@ export function stopRun(runId) {
 
 export function isRunAlive(runId) {
   return processes.has(runId);
+}
+
+export function resetRunStop(runId) {
+  stoppedRuns.delete(runId);
 }
 
 export function resetCapabilityCache() {

@@ -121,10 +121,13 @@ export function classifyHermesFailure({
   if (/max[_ -]?iterations|max[_ -]?turns|turn budget|iterations? reached|лимит.*шаг/i.test(haystack)) {
     return {
       code: 'MAX_TURNS',
+      resumable: execute,
       message: execute
-        ? `Hermes исчерпал лимит шагов${maxTurns ? ` (${maxTurns})` : ''} во время разработки. План сохранён, результат не принят.`
+        ? `Hermes завершил техническую сессию${maxTurns ? ` (${maxTurns} шагов)` : ''}; Studio продолжит с сохранённого worktree.`
         : `Hermes исчерпал лимит шагов${maxTurns ? ` (${maxTurns})` : ''} до получения готового плана.`,
-      hint: retryHint,
+      hint: execute
+        ? 'Изменения в worktree и утверждённый план сохранены; продолжение выполняется в новой технической сессии без повторного одобрения.'
+        : retryHint,
     };
   }
   if (/rate.?limit|too many requests|usage limit|quota|credits?|429/i.test(haystack)) {
@@ -198,6 +201,10 @@ export function classifyHermesFailure({
       : `Hermes завершился с ошибкой${code ? ` (код ${code})` : ''}. Готового плана нет.`,
     hint: retryHint,
   };
+}
+
+export function isResumableFailure(error) {
+  return Boolean(error?.resumable || error?.diagnostics?.resumable) && error?.code === 'MAX_TURNS';
 }
 
 export function diagnosticSummary({

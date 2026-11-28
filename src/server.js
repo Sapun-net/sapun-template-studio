@@ -122,6 +122,153 @@ async function inspectRunWorktree(run, projectId) {
   };
 }
 
+async function reconcileStaleAgentRuns() {
+  const rows = getDb().prepare("SELECT id,status,phase FROM agent_runs WHERE status IN ('PLANNING','EXECUTING')").all();
+  for (const row of rows) {
+    if (isRunAlive(row.id)) continue;
+    const run = getAgentRun(row.id);
+    const task = run?.task_id ? getProjectTask(run.task_id) : null;
+    if (!run) continue;
+    if (run.status === 'PLANNING') {
+      updateAgentRun(run.id, {
+        status: 'STOPPED', phase: 'plan', pid: 0, finished_at: nowIso(),
+        error: 'Studio была перезапущена до завершения планирования. План не сохранён; задача и вложения сохранены.',
+      });
+      if (task?.status === 'NEW') updateProjectTask(task.id, { status: 'NEW' });
+      continue;
+    }
+    let files = [];
+    if (run.worktree) {
+      try {
+        const worktree = await resolveSafeRunWorktree(run, getProjectRepo(run.project_id));
+        files = (await statusWorktree(worktree, run.base_sha || '')).files;
+      } catch { /* keep the saved worktree metadata for a later diagnosis */ }
+    }
+    const progress = { ...(run.progress || {}), interrupted_at: nowIso(), changedCount: files.length, files: files.map((f) => f.path) };
+    updateAgentRun(run.id, {
+      status: 'STOPPED', phase: 'execute', pid: 0, finished_at: nowIso(),
+      error: 'Studio была перезапущена во время разработки. Worktree, план и изменения сохранены; можно продолжить без нового плана.',
+      changed_files_json: files, progress_json: progress,
+    });
+    if (task?.status === 'IN_PROGRESS') updateProjectTask(task.id, { status: 'APPROVED', changed_files_json: files });
+  }
+}
+
+async function runExecutionJob({ projectId, project, runId, repo, discovery, visionAttachments, worktreeInfo = null, log, resumed = false }) {
+  const run = getAgentRun(runId);
+  if (!run) throw new Error('AI run не найден');
+  const task = getProjectTask(run.task_id);
+  if (!task) throw new Error('Задача не найдена');
+  let active = worktreeInfo;
+  let sourceBefore = null;
+  try {
+    if (!active) {
+      active = await createWorktree({
+        repoPath: repo.repo_path, taskId: task.id, title: task.title,
+        worktreesDir: path.join(DATA_DIR, 'worktrees'),
+      });
+    }
+    const baseHead = active.baseHead || run.base_sha || '';
+    const progressBase = run.progress || {};
+    updateAgentRun(run.id, {
+      status: 'EXECUTING', phase: 'execute', branch: active.branch || run.branch, worktree: active.worktree,
+      base_sha: baseHead, error: '', pid: 0, finished_at: '',
+      started_at: run.started_at || nowIso(),
+      progress_json: {
+        ...progressBase, sessions: Math.max(1, Number(progressBase.sessions) || 0),
+        resumed, resumed_at: resumed ? nowIso() : progressBase.resumed_at,
+        last_progress_at: nowIso(), target: active.worktree, started_at: run.started_at || nowIso(),
+      },
+    });
+    updateProjectTask(task.id, { status: 'IN_PROGRESS', branch: active.branch || run.branch });
+    const context = await buildAgentContext({ project, repoPath: repo.repo_path, task });
+    sourceBefore = await inspectRepo(repo.repo_path);
+    const onLog = (entry) => {
+      log(entry.message);
+      const current = getAgentRun(run.id);
+      if (current) updateAgentRun(run.id, { log_json: [...current.log, entry] });
+    };
+    const onProgress = (progress) => {
+      const current = getAgentRun(run.id);
+      if (!current) return;
+      updateAgentRun(run.id, {
+        progress_json: {
+          ...(current.progress || {}), ...progress,
+          target: active.worktree, branch: active.branch || run.branch,
+          last_progress_at: nowIso(), updated_at: nowIso(),
+        },
+      });
+    };
+    const result = await executeWithHermes({
+      discovery, model: run.requested_model, effort: run.requested_effort,
+      context: context.text, task, plan: task.plan_md || run.result_md, worktree: active.worktree, baseHead,
+      runId: run.id, onLog, onPid: (pid) => updateAgentRun(run.id, { pid }), attachments: visionAttachments, onProgress,
+      initialSessions: Number(progressBase.sessions) || 0,
+    });
+    const sourceAfter = await inspectRepo(repo.repo_path);
+    if (sourceAfter.head !== sourceBefore.head || sourceAfter.dirty !== sourceBefore.dirty || sourceAfter.status !== sourceBefore.status) {
+      throw Object.assign(new Error('AI изменил source-репозиторий за пределами разрешённого worktree. Результат не принят; source требует проверки владельцем.'), { code: 'SCOPE_VIOLATION' });
+    }
+    const afterAgent = await statusWorktree(active.worktree, baseHead);
+    if (afterAgent.files.some((f) => /TEMPLATE-LOCK\.md/i.test(f.path))) {
+      throw new Error('Защищённый TEMPLATE-LOCK.md изменён агентом. Изменение не принято; требуется отдельное решение владельца.');
+    }
+    const changedBeforeMemory = afterAgent.files;
+    if (!changedBeforeMemory.length && afterAgent.head === baseHead) {
+      throw new Error('Агент завершился, но не изменил ни одного файла. Задача не считается выполненной.');
+    }
+    await updateMemoryAfterTask({
+      repoPath: active.worktree, project, task: { ...task, status: 'REVIEW' }, run: { ...run, ...active },
+      changedFiles: changedBeforeMemory.map((f) => f.path), commitSha: '', summary: result.text.slice(0, 4000),
+    });
+    const committed = await commitWorktree(active.worktree, `studio: ${task.title}`, baseHead);
+    const after = await statusWorktree(active.worktree, baseHead);
+    updateAgentRun(run.id, {
+      status: 'REVIEW', phase: 'review', pid: 0, result_md: result.text,
+      effective_model: result.effectiveModel, effective_effort: '', changed_files_json: committed.changedFiles,
+      commit_sha: committed.commitSha, usage_json: result.tokens || {}, finished_at: nowIso(), error: '',
+      progress_json: {
+        ...(getAgentRun(run.id)?.progress || {}), sessions: result.sessions || 1,
+        last_progress_at: nowIso(), target: active.worktree, branch: active.branch || run.branch,
+      },
+    });
+    updateProjectTask(task.id, {
+      status: 'REVIEW', result_md: result.text, branch: active.branch || run.branch,
+      changed_files_json: committed.changedFiles, released_sha: committed.commitSha,
+    });
+    log('agent', `Изменения готовы в ${active.branch || run.branch}; commit ${committed.commitSha.slice(0, 12)}. Preview не опубликован.`);
+    return { run: getAgentRun(run.id), task: getProjectTask(task.id), worktree: active, changedFiles: committed.changedFiles, diffStat: after.diffStat };
+  } catch (err) {
+    let finalError = err;
+    if (sourceBefore) {
+      try {
+        const sourceAfter = await inspectRepo(repo.repo_path);
+        if (sourceAfter.head !== sourceBefore.head || sourceAfter.dirty !== sourceBefore.dirty || sourceAfter.status !== sourceBefore.status) {
+          finalError = Object.assign(new Error('AI изменил source-репозиторий за пределами разрешённого worktree. Результат не принят; source требует проверки владельцем.'), { code: 'SCOPE_VIOLATION' });
+        }
+      } catch { /* preserve the original execution error */ }
+    }
+    let salvageFiles = [];
+    if (active?.worktree) {
+      try { salvageFiles = (await statusWorktree(active.worktree, active.baseHead || run.base_sha || '')).files; } catch { /* keep original error */ }
+    }
+    const currentRun = getAgentRun(run.id);
+    updateAgentRun(run.id, {
+      status: finalError.code === 'STOPPED' ? 'STOPPED' : 'ERROR', pid: 0,
+      error: finalError.message, branch: active?.branch || run.branch, worktree: active?.worktree || run.worktree,
+      changed_files_json: salvageFiles, finished_at: nowIso(),
+      progress_json: {
+        ...(currentRun?.progress || {}), sessions: finalError.sessions || currentRun?.progress?.sessions || 0,
+        lastError: finalError.message, lastErrorCode: finalError.code || 'ERROR', last_progress_at: nowIso(),
+        changedCount: salvageFiles.length, files: salvageFiles.map((f) => f.path),
+        target: active?.worktree || run.worktree, branch: active?.branch || run.branch,
+      },
+    });
+    updateProjectTask(task.id, { status: 'APPROVED', branch: active?.branch || run.branch, changed_files_json: salvageFiles });
+    throw finalError;
+  }
+}
+
 function startJob(kind, title, fn, { onLogEntry } = {}) {
   const jobId = id('job');
   const job = { id: jobId, kind, title, status: 'running', log: [], result: null, error: '', started_at: nowIso(), finished_at: '' };
@@ -839,71 +986,51 @@ const server = http.createServer(async (req, res) => {
         try { validateVisionSelection(discovery, { model: selectedModel.id, attachmentCount: visionAttachments.length }); }
         catch (err) { json(res, 409, { error: err.message, vision_required: visionAttachments.length > 0 }); return; }
         const job = startJob('agent-execute', `Выполнение AI: ${task.title}`, async (log) => {
-          let worktreeInfo = null;
-          try {
-            const context = await buildAgentContext({ project: getProject(projectId), repoPath: repo.repo_path, task });
-            worktreeInfo = await createWorktree({
-              repoPath: repo.repo_path, taskId: task.id, title: task.title,
-              worktreesDir: path.join(DATA_DIR, 'worktrees'),
-            });
-            updateAgentRun(run.id, {
-              status: 'EXECUTING', phase: 'execute', branch: worktreeInfo.branch, worktree: worktreeInfo.worktree,
-              base_sha: worktreeInfo.baseHead, started_at: nowIso(), error: '',
-            });
-            updateProjectTask(task.id, { status: 'IN_PROGRESS', branch: worktreeInfo.branch });
-            const onLog = (entry) => {
-              log(entry.message);
-              const current = getAgentRun(run.id);
-              if (current) updateAgentRun(run.id, { log_json: [...current.log, entry] });
-            };
-            const result = await executeWithHermes({
-              discovery, model: run.requested_model, effort: run.requested_effort,
-              context: context.text, task, plan: run.result_md, worktree: worktreeInfo.worktree,
-              runId: run.id, onLog, onPid: (pid) => updateAgentRun(run.id, { pid }), attachments: visionAttachments,
-            });
-            const afterAgent = await statusWorktree(worktreeInfo.worktree, worktreeInfo.baseHead);
-            if (afterAgent.files.some((f) => /TEMPLATE-LOCK\.md/i.test(f.path))) {
-              throw new Error('Защищённый TEMPLATE-LOCK.md изменён агентом. Изменение не принято; требуется отдельное решение владельца.');
-            }
-            const changedBeforeMemory = afterAgent.files;
-            if (!changedBeforeMemory.length && afterAgent.head === worktreeInfo.baseHead) {
-              throw new Error('Агент завершился, но не изменил ни одного файла. Задача не считается выполненной.');
-            }
-            await updateMemoryAfterTask({
-              repoPath: worktreeInfo.worktree, project, task: { ...task, status: 'REVIEW' }, run: { ...run, ...worktreeInfo },
-              changedFiles: changedBeforeMemory.map((f) => f.path), commitSha: '', summary: result.text.slice(0, 4000),
-            });
-            const committed = await commitWorktree(worktreeInfo.worktree, `studio: ${task.title}`, worktreeInfo.baseHead);
-            const after = await statusWorktree(worktreeInfo.worktree, worktreeInfo.baseHead);
-            updateAgentRun(run.id, {
-              status: 'REVIEW', phase: 'review', pid: 0, result_md: result.text,
-              effective_model: result.effectiveModel, effective_effort: '', changed_files_json: committed.changedFiles,
-              commit_sha: committed.commitSha, usage_json: result.tokens || {}, finished_at: nowIso(), error: '',
-            });
-            updateProjectTask(task.id, {
-              status: 'REVIEW', result_md: result.text, branch: worktreeInfo.branch,
-              changed_files_json: committed.changedFiles, released_sha: committed.commitSha,
-            });
-            log('agent', `Изменения готовы в ${worktreeInfo.branch}; commit ${committed.commitSha.slice(0, 12)}. Preview не опубликован.`);
-            return { run: getAgentRun(run.id), task: getProjectTask(task.id), worktree: worktreeInfo, changedFiles: committed.changedFiles, diffStat: after.diffStat };
-          } catch (err) {
-            let salvageFiles = [];
-            if (worktreeInfo?.worktree) {
-              try {
-                const salvage = await statusWorktree(worktreeInfo.worktree, worktreeInfo.baseHead);
-                salvageFiles = salvage.files;
-              } catch { /* keep the original execution error */ }
-            }
-            updateAgentRun(run.id, {
-              status: err.code === 'STOPPED' ? 'STOPPED' : 'ERROR', pid: 0,
-              error: err.message, branch: worktreeInfo?.branch || run.branch, worktree: worktreeInfo?.worktree || run.worktree,
-              changed_files_json: salvageFiles, finished_at: nowIso(),
-            });
-            updateProjectTask(task.id, { status: 'APPROVED', branch: worktreeInfo?.branch || '', changed_files_json: salvageFiles });
-            throw err;
-          }
+          return runExecutionJob({
+            projectId, project: getProject(projectId), runId: run.id, repo, discovery, visionAttachments, log,
+          });
         });
         json(res, 202, { jobId: job.id, runId: run.id });
+        return;
+      }
+
+      if (rest === '/agent/resume' && req.method === 'POST') {
+        const body = await readBody(req);
+        const run = getAgentRun(String(body.runId || ''));
+        if (!run || run.project_id !== projectId) { json(res, 404, { error: 'AI run не найден' }); return; }
+        if (isRunAlive(run.id)) { json(res, 409, { error: 'Run уже выполняется' }); return; }
+        if (!['ERROR', 'STOPPED'].includes(run.status)) {
+          json(res, 409, { error: `Продолжить можно только остановленный или ошибочный run, сейчас ${run.status}` }); return;
+        }
+        if (String(run.phase || '').toLowerCase() !== 'execute') {
+          json(res, 409, { error: 'Продолжение доступно только для разработки; план нужно подготовить отдельно' }); return;
+        }
+        const task = getProjectTask(run.task_id);
+        if (!task || task.project_id !== projectId) { json(res, 404, { error: 'Задача не найдена' }); return; }
+        if (task.status !== 'APPROVED') { json(res, 409, { error: 'Утверждённый план задачи не найден' }); return; }
+        if (!task.plan_md && !run.result_md) { json(res, 409, { error: 'Сохранённый утверждённый план пуст' }); return; }
+        const repo = getProjectRepo(projectId);
+        if (!repo?.repo_path) { json(res, 409, { error: 'Source repository не привязан' }); return; }
+        let worktree;
+        try { worktree = await resolveSafeRunWorktree(run, repo); }
+        catch (err) { json(res, 409, { error: `Сохранённый worktree недоступен: ${err.message}` }); return; }
+        const discovery = (await discoverRunners()).find((r) => r.id === 'hermes');
+        let selectedModel;
+        try { selectedModel = validateSelection(discovery, { model: run.requested_model, effort: run.requested_effort }); }
+        catch (err) { json(res, 409, { error: err.message }); return; }
+        const visionAttachments = await resolveVisionAttachments({ projectId, taskId: task.id, task });
+        const missingImages = visionAttachments.filter((a) => a.missing);
+        if (missingImages.length) { json(res, 409, { error: `Недоступны вложения: ${missingImages.map((a) => a.name).join(', ')}` }); return; }
+        try { validateVisionSelection(discovery, { model: selectedModel.id, attachmentCount: visionAttachments.length }); }
+        catch (err) { json(res, 409, { error: err.message, vision_required: visionAttachments.length > 0 }); return; }
+        const job = startJob('agent-execute', `Продолжение AI: ${task.title}`, async (log) => {
+          return runExecutionJob({
+            projectId, project: getProject(projectId), runId: run.id, repo, discovery, visionAttachments,
+            worktreeInfo: { worktree, branch: run.branch, baseHead: run.base_sha || '', repoPath: repo.repo_path },
+            log, resumed: true,
+          });
+        });
+        json(res, 202, { jobId: job.id, runId: run.id, resumed: true });
         return;
       }
 
@@ -965,9 +1092,19 @@ const server = http.createServer(async (req, res) => {
         const body = await readBody(req);
         const run = getAgentRun(String(body.runId || ''));
         if (!run || run.project_id !== projectId) { json(res, 404, { error: 'AI run не найден' }); return; }
+        const active = ['PLANNING', 'EXECUTING'].includes(run.status);
         const stopped = stopRun(run.id);
-        updateAgentRun(run.id, { status: stopped ? 'STOPPED' : 'ERROR', pid: 0, error: stopped ? 'Остановлено владельцем' : 'Процесс уже завершён', finished_at: nowIso() });
-        json(res, 200, { run: getAgentRun(run.id), stopped });
+        if (active) {
+          updateAgentRun(run.id, {
+            status: 'STOPPED', pid: 0, error: 'Остановлено владельцем', finished_at: nowIso(),
+            progress_json: { ...(run.progress || {}), stopped_at: nowIso(), stopped_by: 'owner' },
+          });
+          const task = run.task_id ? getProjectTask(run.task_id) : null;
+          if (task?.status === 'IN_PROGRESS') updateProjectTask(task.id, { status: 'APPROVED' });
+        } else if (stopped) {
+          updateAgentRun(run.id, { status: 'STOPPED', pid: 0, error: 'Остановлено владельцем', finished_at: nowIso() });
+        }
+        json(res, 200, { run: getAgentRun(run.id), stopped: stopped || active });
         return;
       }
 
@@ -1123,6 +1260,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 getDb();
+reconcileStaleAgentRuns().catch((err) => console.error('[agent reconcile]', err));
 reconcileRuntimes(listRuntimes()).catch((err) => console.error('[runtime reconcile]', err));
 server.listen(PORT, HOST, () => {
   console.log(`SAPUN Site Studio: http://${HOST}:${PORT}`);
