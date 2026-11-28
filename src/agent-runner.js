@@ -1,3 +1,4 @@
+import { protectedPromptSection } from './protected-files.js';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
@@ -666,7 +667,7 @@ export async function executeWithHermes({ discovery, model, effort, context, tas
     const handoff = previousCheckpoint
       ? handoffBlock(previousCheckpoint, { phase: 'execute', worktree, current })
       : (session === 1 ? '' : '\n\n# CONTINUATION SESSION\nПродолжай с текущего состояния worktree; не повторяй уже выполненные действия.');
-    const prompt = `${context}\n\n${screenshotSection ? `${screenshotSection}\n\n` : ''}# OWNER TASK\n${task ? `${task.title}\n${task.description}` : ''}\n\n# APPROVED PLAN\n${plan}\n\n# MODE: EXECUTE APPROVED PLAN ONLY\nРаботай только в текущем worktree (${worktree}). Реализуй ровно утверждённый план. Не меняй защищённую композицию Template Lock без отдельного решения владельца. Не делай commit, push, merge, deploy и не запускай production-команды. Не изменяй файлы за пределами worktree. Верни краткий отчёт: что изменено, какие файлы, как проверено, остаточные риски.${handoff}`;
+    const prompt = `${context}\n\n${screenshotSection ? `${screenshotSection}\n\n` : ''}# OWNER TASK\n${task ? `${task.title}\n${task.description}` : ''}\n\n# APPROVED PLAN\n${plan}${protectedPromptSection()}\n\n# MODE: EXECUTE APPROVED PLAN ONLY\nРаботай только в текущем worktree (${worktree}). Реализуй ровно утверждённый план. Не меняй защищённую композицию Template Lock без отдельного решения владельца. Не делай commit, push, merge, deploy и не запускай production-команды. Не изменяй файлы за пределами worktree. Верни краткий отчёт: что изменено, какие файлы, как проверено, остаточные риски.${handoff}`;
     onLog?.({ at: nowIso(), message: session === 1 ? `session ${session}: execute in ${worktree}` : `session ${session}: continuation in the same worktree; ${current.changedCount} changed files` });
     try {
       const resumeSession = session === (Number(initialSessions) || 0) + 1 ? (control?.resumeSession || '') : '';

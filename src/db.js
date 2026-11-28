@@ -225,6 +225,33 @@ CREATE TABLE IF NOT EXISTS agent_events (
 );
 CREATE INDEX IF NOT EXISTS agent_event_attempt_order ON agent_events(attempt_id, seq);
 
+CREATE TABLE IF NOT EXISTS protected_proposals (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  task_id TEXT NOT NULL DEFAULT '',
+  run_id TEXT NOT NULL REFERENCES agent_runs(id) ON DELETE CASCADE,
+  path TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  base_sha256 TEXT NOT NULL DEFAULT '',
+  proposed_sha256 TEXT NOT NULL DEFAULT '',
+  patch TEXT NOT NULL,
+  patch_sha256 TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  decision_note TEXT NOT NULL DEFAULT '',
+  applied_commit TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  decided_at TEXT NOT NULL DEFAULT ''
+);
+CREATE UNIQUE INDEX IF NOT EXISTS protected_proposal_exact ON protected_proposals(run_id, path, patch_sha256);
+CREATE INDEX IF NOT EXISTS protected_proposal_run ON protected_proposals(run_id, created_at);
+CREATE TABLE IF NOT EXISTS protected_decisions (
+  id TEXT PRIMARY KEY,
+  proposal_id TEXT NOT NULL REFERENCES protected_proposals(id) ON DELETE CASCADE,
+  decision TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  patch_sha256 TEXT NOT NULL,
+  at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS agent_capabilities (
   runner TEXT PRIMARY KEY,
   payload_json TEXT NOT NULL DEFAULT '{}',
