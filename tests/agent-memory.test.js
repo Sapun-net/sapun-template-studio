@@ -9,7 +9,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sapun-agent-test-'));
 process.env.STUDIO_DATA_DIR = path.join(tmp, 'data');
 const db = await import('../src/db.js');
 const memory = await import('../src/project-memory.js');
-const { createWorktree, statusWorktree, commitWorktree } = await import('../src/worktree.js');
+const { createWorktree, createPlanSandbox, removePlanSandbox, statusWorktree, commitWorktree, integrateWorktree } = await import('../src/worktree.js');
 const { startWorktreePreview, stopWorktreePreview } = await import('../src/worktree-preview.js');
 const { validateSelection } = await import('../src/agent-runner.js');
 
@@ -39,6 +39,31 @@ test('agent: capability validation never silently substitutes a model or effort'
   assert.throws(() => validateSelection({ ...discovery, connected: false, error: 'Hermes недоступен' }, { model: 'deepseek-flash', effort: 'high' }), /недоступен/i);
 });
 
+test('agent: context uses bound repo permissions, not a hardcoded KTM ban', async () => {
+  const repo = makeRepo();
+  const project = db.createProject({
+    name: 'Arbitrary Client Site', client: 'Owner', briefText: 'Произвольный проект для проверки разрешений привязанного репозитория.',
+    brief: { summary: 'Произвольный проект' },
+  });
+  const state = await memory.inspectRepo(repo);
+  db.saveProjectRepo({ projectId: project.id, repoPath: repo, branch: state.branch, headSha: state.head });
+  await memory.ensureProjectMemory({ project: db.getProject(project.id), repoPath: repo, commit: true });
+  const task = { title: 'Safe change', description: 'Only this project' };
+  let context = await memory.buildAgentContext({ project: db.getProject(project.id), repoPath: repo, task });
+  assert.match(context.text, /# PROJECT PERMISSIONS/);
+  assert.ok(context.text.includes(`Allowed source repository: ${state.path}`));
+  assert.match(context.text, /Other repositories: DENIED/);
+  assert.match(context.text, /Production: DENIED/);
+  assert.match(context.text, /Deploy: DENIED/);
+  assert.doesNotMatch(context.text, /KTM/);
+
+  db.saveProjectPermissions(project.id, { allow_production: true, allow_deploy: true, allow_other_repos: true });
+  context = await memory.buildAgentContext({ project: db.getProject(project.id), repoPath: repo, task });
+  assert.match(context.text, /Other repositories: allowed by owner policy/);
+  assert.match(context.text, /Production: policy enabled by owner/);
+  assert.match(context.text, /Deploy: policy enabled by owner/);
+});
+
 test('agent: project memory is written to Git, survives a new context and records review history', async () => {
   const repo = makeRepo();
   const project = db.createProject({
@@ -66,6 +91,33 @@ test('agent: project memory is written to Git, survives a new context and record
   assert.ok(updated.updated.includes('docs/project-memory/CHANGELOG.md'));
   assert.match(fs.readFileSync(path.join(repo, 'docs/project-memory/CURRENT_STATE.md'), 'utf8'), /Review task/);
   assert.match(fs.readFileSync(path.join(repo, 'docs/project-memory/CHANGELOG.md'), 'utf8'), /Changed title only/);
+});
+
+test('agent: PLAN ONLY uses an isolated snapshot and leaves source unchanged', async () => {
+  const repo = makeRepo();
+  const base = git(repo, 'rev-parse', 'HEAD');
+  const sandbox = await createPlanSandbox({ repoPath: repo, plansDir: path.join(tmp, 'data', 'plan-worktrees'), runId: 'run_plan_test' });
+  fs.writeFileSync(path.join(sandbox.path, 'index.html'), '<!doctype html><title>Plan touched</title>');
+  assert.equal(git(repo, 'rev-parse', 'HEAD'), base);
+  assert.equal(git(repo, 'status', '--porcelain'), '');
+  await removePlanSandbox({ repoPath: repo, path: sandbox.path });
+  assert.equal(fs.existsSync(sandbox.path), false);
+});
+
+test('agent: owner integration applies code from the reviewed worktree to source', async () => {
+  const repo = makeRepo();
+  const base = git(repo, 'rev-parse', 'HEAD');
+  const wt = await createWorktree({ repoPath: repo, taskId: 'tsk_integration', title: 'Integration', worktreesDir: path.join(tmp, 'data', 'worktrees') });
+  fs.writeFileSync(path.join(wt.worktree, 'index.html'), '<!doctype html><title>Integrated</title><h1>Applied</h1>');
+  const committed = await commitWorktree(wt.worktree, 'studio: integrated change', wt.baseHead);
+  const integrated = await integrateWorktree({
+    repoPath: repo, worktree: wt.worktree, commitSha: committed.commitSha,
+    files: committed.changedFiles, message: 'studio: owner integration test',
+  });
+  assert.equal(git(repo, 'rev-parse', 'HEAD'), integrated.appliedSha);
+  assert.notEqual(integrated.appliedSha, base);
+  assert.match(fs.readFileSync(path.join(repo, 'index.html'), 'utf8'), /Applied/);
+  assert.equal(git(repo, 'status', '--porcelain'), '');
 });
 
 test('agent: execution branch is a worktree and changes are committed there', async () => {

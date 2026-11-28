@@ -240,18 +240,25 @@ async function runHermesProcess({ binary, prompt, cwd, model, effort, maxTurns, 
   };
 }
 
-export async function planWithHermes({ discovery, model, effort, context, task, repoPath, runId, onLog, onPid }) {
+export async function planWithHermes({ discovery, model, effort, context, task, repoPath, planDir = '', runId, onLog, onPid }) {
   const selected = validateSelection(discovery, { model, effort });
-  const before = await readRepoState(repoPath);
+  const cwd = planDir || repoPath;
+  const sourceBefore = await readRepoState(repoPath);
+  if (sourceBefore.error) throw new Error(sourceBefore.error);
+  const before = await readRepoState(cwd);
   if (before.error) throw new Error(before.error);
-  const prompt = `${context}\n\n# OWNER TASK\n${task ? `${task.title}\n${task.description}` : 'Задача не указана.'}\n\n# MODE: PLAN ONLY\nYou are preparing an implementation plan, not editing code. Do not modify any file, do not commit, do not push, do not deploy. Inspect only if necessary. Return a concise plan in Russian with these headings:\n1. Цель и границы\n2. Файлы и изменения\n3. Риски и Template Lock\n4. Проверка и acceptance\n5. Что НЕ будет изменено\nEnd with the exact line: PLAN_ONLY\n`;
+  const prompt = `${context}\n\n# OWNER TASK\n${task ? `${task.title}\n${task.description}` : 'Задача не указана.'}\n\n# MODE: PLAN ONLY\nYou are preparing an implementation plan, not editing code. This run is in an isolated snapshot at ${cwd}. Do not modify any file, do not commit, do not push, do not deploy. Inspect only if necessary. Return a concise plan in Russian with these headings:\n1. Цель и границы\n2. Файлы и изменения\n3. Риски и Template Lock\n4. Проверка и acceptance\n5. Что НЕ будет изменено\nEnd with the exact line: PLAN_ONLY\n`;
   const result = await runHermesProcess({
-    binary: discovery.executable, prompt, cwd: repoPath, model: selected.id, effort,
+    binary: discovery.executable, prompt, cwd, model: selected.id, effort,
     maxTurns: 8, runId, onLog, onPid,
   });
-  const after = await readRepoState(repoPath);
+  const after = await readRepoState(cwd);
+  const sourceAfter = await readRepoState(repoPath);
+  if (sourceAfter.head !== sourceBefore.head || sourceAfter.dirty !== sourceBefore.dirty || sourceAfter.status !== sourceBefore.status) {
+    throw new Error('PLAN ONLY был остановлен: исходный репозиторий изменился во время планирования. Изменения не утверждены.');
+  }
   if (after.head !== before.head || after.dirty !== before.dirty || after.status !== before.status) {
-    throw new Error('План был отклонён: Hermes изменил worktree во время режима PLAN ONLY. Изменения не утверждены.');
+    throw new Error('План был отклонён: Hermes изменил изолированный snapshot во время режима PLAN ONLY. Изменения не утверждены.');
   }
   if (!/PLAN_ONLY/i.test(result.text)) throw new Error('Hermes не вернул явный план (PLAN_ONLY). План не сохранён.');
   return result;

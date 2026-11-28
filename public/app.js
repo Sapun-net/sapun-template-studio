@@ -1436,7 +1436,7 @@ async function restartRuntimeUi(project, build) {
 
 function renderBuild(project) {
   const build = project.builds?.[0];
-  const aiRun = (project.agentRuns || []).find((r) => r.worktree && ['REVIEW', 'COMPLETED'].includes(r.status));
+  const aiRun = (project.agentRuns || []).find((r) => r.worktree && ['REVIEW', 'ACCEPTED', 'COMPLETED'].includes(r.status));
   const body = build ? `
     <div class="build-grid">
       <div>
@@ -1585,8 +1585,8 @@ async function pollJob(jobId, { onLog, onDone } = {}) {
 /* ---------------- Project memory, tasks, AI developer ---------------- */
 const TASK_STATUS = {
   NEW: ['Новая', 'warn'], PLANNED: ['План готов', 'accent'], APPROVED: ['План утверждён', 'accent'],
-  IN_PROGRESS: ['В работе', 'warn'], REVIEW: ['На проверке', 'ok'], COMPLETED: ['Выполнена', 'ok'],
-  RELEASED: ['Выпущена', 'ok'], CLOSED: ['Закрыта', ''],
+  IN_PROGRESS: ['В работе', 'warn'], REVIEW: ['На проверке', 'ok'], ACCEPTED: ['Одобрено, ожидает интеграции', 'warn'],
+  COMPLETED: ['Интегрировано', 'ok'], RELEASED: ['Выпущена', 'ok'], CLOSED: ['Закрыта', ''],
 };
 
 function taskBadge(status) {
@@ -1674,6 +1674,15 @@ function memoryHtml(project, data) {
       <div class="memory-stat"><strong>${project.tasks?.length || 0}</strong><span>задач</span></div>
       <div class="memory-stat"><strong>${project.agentRuns?.length || 0}</strong><span>AI-запусков</span></div>
       <div class="memory-stat"><strong>${project.releases?.length || 0}</strong><span>релизов</span></div>
+      <form id="permissions-form" class="form-stack" style="margin-top:16px">
+        <div class="kicker muted">Разрешения этого проекта</div>
+        <p class="hint">Разрешённый repo: <code>${esc(repo.repo_path)}</code>. AI пишет только в execution worktree; интеграция в source — отдельное действие владельца.</p>
+        <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="allow_production" ${project.permissions?.allow_production ? 'checked' : ''}> Разрешить production-политику</label>
+        <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="allow_deploy" ${project.permissions?.allow_deploy ? 'checked' : ''}> Разрешить deploy-политику</label>
+        <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="allow_other_repos" ${project.permissions?.allow_other_repos ? 'checked' : ''}> Разрешить другие репозитории</label>
+        <p class="hint">По умолчанию другие репозитории, production и deploy запрещены. Эти флаги меняют политику контекста; автоматических deploy/merge нет.</p>
+        <button class="btn btn-ghost btn-sm" type="submit">Сохранить разрешения</button>
+      </form>
       <div class="chip-row" style="margin-top:12px"><a class="btn btn-ghost btn-sm" href="#/p/${esc(project.id)}/tasks">Задачи →</a><a class="btn btn-ghost btn-sm" href="#/p/${esc(project.id)}/ai">AI-разработчик →</a></div>
     </aside>
   </div>`;
@@ -1705,6 +1714,20 @@ function bindMemoryPage(project) {
       loadMemoryPage(project);
     } catch (err) { toast(err.message, true); }
   });
+  $('#permissions-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const form = e.target;
+    try {
+      const data = await api(`/api/projects/${project.id}/permissions`, { method: 'PATCH', body: {
+        allow_production: form.allow_production.checked,
+        allow_deploy: form.allow_deploy.checked,
+        allow_other_repos: form.allow_other_repos.checked,
+      } });
+      S.project = data.project;
+      toast('Разрешения проекта сохранены');
+      loadMemoryPage(S.project);
+    } catch (err) { toast(err.message, true); }
+  });
 }
 
 /* ---------------- Tasks ---------------- */
@@ -1723,7 +1746,7 @@ function renderTasks(project) {
     </section>
     <aside class="panel panel-pad">
       <div class="kicker muted">Поток</div>
-      <p class="hint">NEW → PLANNED → APPROVED → IN_PROGRESS → REVIEW → COMPLETED. RELEASED фиксируется только после подтверждённой публикации.</p>
+      <p class="hint">NEW → PLANNED → APPROVED → IN_PROGRESS → REVIEW → ACCEPTED → COMPLETED (source) → RELEASED (публикация). Одобрение не меняет source; интеграция и публикация — отдельные действия.</p>
       <p class="hint">После плана владелец утверждает его на вкладке «AI-разработчик». Изменения выполняются в отдельной Git-ветке.</p>
       <a class="btn btn-ghost btn-block" href="#/p/${esc(project.id)}/ai">Открыть AI-разработчик →</a>
     </aside>
@@ -1752,8 +1775,17 @@ function renderTasks(project) {
   }));
   document.querySelectorAll('[data-task-accept]').forEach((b) => b.addEventListener('click', async () => {
     try {
-      await api(`/api/projects/${project.id}/tasks/${b.dataset.taskAccept}`, { method: 'PATCH', body: { status: 'COMPLETED' } });
-      toast('Результат принят');
+      await api(`/api/projects/${project.id}/tasks/${b.dataset.taskAccept}`, { method: 'PATCH', body: { status: 'ACCEPTED' } });
+      toast('Работа одобрена; код ожидает отдельной интеграции');
+      const fresh = await refreshProjectData(project);
+      renderTasks(fresh);
+    } catch (err) { toast(err.message, true); }
+  }));
+  document.querySelectorAll('[data-task-apply]').forEach((b) => b.addEventListener('click', async () => {
+    if (!window.confirm('Применить одобренный worktree в исходный проект? Это создаст отдельный commit в source; push/deploy не выполняются.')) return;
+    try {
+      const data = await api(`/api/projects/${project.id}/tasks/${b.dataset.taskApply}/apply`, { method: 'POST' });
+      toast(data.memoryWarning || 'Код интегрирован в исходный проект', Boolean(data.memoryWarning));
       const fresh = await refreshProjectData(project);
       renderTasks(fresh);
     } catch (err) { toast(err.message, true); }
@@ -1787,7 +1819,9 @@ function taskHtml(t) {
     <div class="chip-row task-actions">
       <button class="btn btn-ghost btn-sm" data-task-ai="${esc(t.id)}">Открыть в AI →</button>
       ${t.status === 'PLANNED' ? `<button class="btn btn-accent btn-sm" data-task-approve="${esc(t.id)}">Утвердить план</button>` : ''}
-      ${t.status === 'REVIEW' ? `<button class="btn btn-ghost btn-sm" data-task-revise="${esc(t.id)}">Вернуть на доработку</button><button class="btn btn-accent btn-sm" data-task-accept="${esc(t.id)}">Принять результат</button>` : ''}
+      ${t.status === 'REVIEW' ? `<button class="btn btn-ghost btn-sm" data-task-revise="${esc(t.id)}">Вернуть на доработку</button><button class="btn btn-accent btn-sm" data-task-accept="${esc(t.id)}">Одобрить работу</button>` : ''}
+      ${t.status === 'ACCEPTED' ? `<button class="btn btn-accent btn-sm" data-task-apply="${esc(t.id)}">Применить в исходный проект</button>` : ''}
+      ${t.status === 'COMPLETED' && t.applied_sha ? `<span class="badge ok">applied ${esc(t.applied_sha.slice(0, 10))}</span>` : ''}
     </div>
   </article>`;
 }
@@ -1880,27 +1914,34 @@ function agentHtml(project, data) {
 function agentRunHtml(run, tasks, preview = null) {
   const task = tasks.find((t) => t.id === run.task_id);
   const approvedPlan = task?.plan_md || (run.status === 'PLANNED' || run.status === 'APPROVED' ? run.result_md : '');
-  const executionReport = ['REVIEW', 'COMPLETED'].includes(run.status) ? run.result_md : '';
+  const executionReport = ['REVIEW', 'ACCEPTED', 'COMPLETED', 'RELEASED'].includes(run.status) ? run.result_md : '';
   const canApprove = run.status === 'PLANNED' && task?.status === 'PLANNED';
   const canExecute = ['PLANNED', 'APPROVED'].includes(run.status) && task?.status === 'APPROVED';
   const canReview = run.status === 'REVIEW' && task?.status === 'REVIEW';
+  const canApply = run.status === 'ACCEPTED' && task?.status === 'ACCEPTED';
+  const canPreview = ['REVIEW', 'ACCEPTED', 'COMPLETED'].includes(run.status);
   const usage = run.usage || {};
   return `<div class="agent-run">
-    <div class="toolbar"><div><div class="chip-row"><span class="badge ${run.status === 'ERROR' ? 'err' : run.status === 'REVIEW' ? 'ok' : 'accent'}">${esc(run.status)}</span>${run.phase && run.phase.toLowerCase() !== run.status.toLowerCase() ? `<span class="badge">${esc(run.phase)}</span>` : ''}<span class="badge">${esc(run.runner)}</span>${run.commit_sha ? `<span class="badge">${esc(run.commit_sha.slice(0, 12))}</span>` : ''}</div><h3>${esc(task?.title || 'AI run')}</h3></div><span class="hint">${fmtDate(run.created_at)}</span></div>
+    <div class="toolbar"><div><div class="chip-row"><span class="badge ${run.status === 'ERROR' ? 'err' : ['REVIEW', 'ACCEPTED', 'COMPLETED', 'RELEASED'].includes(run.status) ? 'ok' : 'accent'}">${esc(run.status)}</span>${run.phase && run.phase.toLowerCase() !== run.status.toLowerCase() ? `<span class="badge">${esc(run.phase)}</span>` : ''}<span class="badge">${esc(run.runner)}</span>${run.commit_sha ? `<span class="badge">${esc(run.commit_sha.slice(0, 12))}</span>` : ''}</div><h3>${esc(task?.title || 'AI run')}</h3></div><span class="hint">${fmtDate(run.created_at)}</span></div>
     <div class="agent-facts"><span>requested: <code>${esc(run.requested_model)}</code> / <code>${esc(run.requested_effort || '—')}</code></span><span>effective: <code>${esc(run.effective_model || 'не подтверждено')}</code></span><span>effort: <code>передано, не подтверждено</code></span></div>
     ${run.error ? `<p class="runtime-error">${esc(run.error)}</p>` : ''}
+    ${run.status === 'ACCEPTED' ? '<p class="hint"><strong>Работа одобрена, но ещё не интегрирована в source.</strong> Код остаётся в worktree; нажмите «Применить в исходный проект» отдельно.</p>' : ''}
+    ${run.status === 'COMPLETED' ? '<p class="hint"><strong>Код интегрирован в source.</strong> Публикация не выполнялась — подтверждённый релиз фиксируется отдельно на вкладке «Релизы».</p>' : ''}
+    ${run.status === 'RELEASED' ? '<p class="hint"><strong>Релиз подтверждён и зафиксирован.</strong> Это отдельный шаг после интеграции в source.</p>' : ''}
+    ${run.applied_sha ? `<p class="hint">Applied source commit: <code>${esc(run.applied_sha)}</code>${run.source_head ? ` · source HEAD: <code>${esc(run.source_head)}</code>` : ''}</p>` : ''}
     ${approvedPlan ? `<details class="task-plan" ${executionReport ? '' : 'open'}><summary>Утверждённый план</summary><pre>${esc(approvedPlan)}</pre></details>` : ''}
     ${executionReport ? `<details class="task-plan" open><summary>Отчёт выполнения</summary><pre>${esc(executionReport)}</pre></details>` : ''}
     ${run.changed_files?.length ? `<div class="chip-row">${run.changed_files.map((f) => `<span class="badge">${esc(f.path || f)}</span>`).join('')}</div>` : ''}
-    ${run.commit_sha ? `<div class="chip-row" style="margin-top:10px"><button class="btn btn-ghost btn-sm" id="agent-diff">Показать Git diff</button></div><pre id="agent-diff-content" hidden></pre>` : ''}
+    ${run.commit_sha ? `<div class="chip-row" style="margin-top:10px"><button class="btn btn-ghost btn-sm" id="agent-diff">Показать Git diff worktree</button></div><pre id="agent-diff-content" hidden></pre>` : ''}
     ${run.worktree ? `<p class="hint">Worktree: <code>${esc(run.worktree)}</code></p>` : ''}
     ${usage.total ? `<p class="hint">Usage: ${esc(String(usage.total))} tokens · input ${esc(String(usage.input || 0))} · output ${esc(String(usage.output || 0))}</p>` : ''}
-    ${preview ? `<div class="preview-panel"><span class="badge ok">preview запущен</span><a class="btn btn-accent btn-sm" id="agent-preview-open" href="${esc(preview.url)}" target="_blank" rel="noreferrer">Открыть preview изменений ↗</a><code>${esc(preview.url)}</code><button class="btn btn-ghost btn-sm" id="agent-preview-stop">Остановить preview</button></div>` : (['REVIEW', 'COMPLETED'].includes(run.status) ? `<div class="preview-panel"><span class="hint">Изменения находятся в отдельной ветке. Откройте их в локальном preview, не затрагивая source.</span><button class="btn btn-ghost btn-sm" id="agent-preview">Запустить проект с AI-изменениями</button></div>` : '')}
+    ${preview ? `<div class="preview-panel"><span class="badge ok">preview запущен</span><a class="btn btn-accent btn-sm" id="agent-preview-open" href="${esc(preview.url)}" target="_blank" rel="noreferrer">Открыть preview изменений ↗</a><code>${esc(preview.url)}</code><button class="btn btn-ghost btn-sm" id="agent-preview-stop">Остановить preview</button></div>` : (canPreview ? `<div class="preview-panel"><span class="hint">Изменения находятся в отдельной ветке. Откройте их в локальном preview, не затрагивая source.</span><button class="btn btn-ghost btn-sm" id="agent-preview">Запустить проект с AI-изменениями</button></div>` : '')}
     <div class="chip-row task-actions">
       ${canApprove ? `<button class="btn btn-accent btn-sm" id="agent-approve">Утвердить план</button>` : ''}
       ${canExecute ? `<button class="btn btn-accent btn-sm" id="agent-execute">Запустить разработку</button>` : ''}
       ${['PLANNING', 'EXECUTING'].includes(run.status) ? '<button class="btn btn-ghost btn-sm" id="agent-stop">Остановить</button>' : ''}
-      ${canReview ? '<button class="btn btn-ghost btn-sm" id="agent-revise">Вернуть на доработку</button><button class="btn btn-accent btn-sm" id="agent-accept">Принять результат</button>' : ''}
+      ${canReview ? '<button class="btn btn-ghost btn-sm" id="agent-revise">Вернуть на доработку</button><button class="btn btn-accent btn-sm" id="agent-accept">Одобрить работу</button>' : ''}
+      ${canApply ? '<button class="btn btn-accent btn-sm" id="agent-apply">Применить в исходный проект</button>' : ''}
     </div>
     <details class="agent-log"><summary>Журнал · ${run.log?.length || 0}</summary><pre>${(run.log || []).slice(-80).map((l) => `${esc(l.at || '')} ${esc(l.message || '')}`).join('\n')}</pre></details>
   </div>`;
@@ -1979,8 +2020,17 @@ function bindAgentPage(project) {
   });
   $('#agent-accept')?.addEventListener('click', async () => {
     const run = (S.agent.runs || [])[0];
-    try { await api(`/api/projects/${project.id}/tasks/${run.task_id}`, { method: 'PATCH', body: { status: 'COMPLETED' } }); toast('Результат принят'); await routeFresh(); }
+    try { await api(`/api/projects/${project.id}/tasks/${run.task_id}`, { method: 'PATCH', body: { status: 'ACCEPTED' } }); toast('Работа одобрена; код ожидает интеграции'); await routeFresh(); }
     catch (err) { toast(err.message, true); }
+  });
+  $('#agent-apply')?.addEventListener('click', async () => {
+    const run = (S.agent.runs || [])[0];
+    if (!window.confirm('Применить одобренный worktree в исходный проект? Создаётся отдельный commit в source; push/deploy не выполняются.')) return;
+    try {
+      const data = await api(`/api/projects/${project.id}/tasks/${run.task_id}/apply`, { method: 'POST' });
+      toast(data.memoryWarning || 'Код интегрирован в исходный проект', Boolean(data.memoryWarning));
+      await routeFresh();
+    } catch (err) { toast(err.message, true); }
   });
   $('#agent-revise')?.addEventListener('click', async () => {
     const run = (S.agent.runs || [])[0];

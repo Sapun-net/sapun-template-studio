@@ -24,6 +24,21 @@ export async function createWorktree({ repoPath, taskId, title = '', worktreesDi
   return { repoPath: state.path, worktree: dir, branch, baseHead: state.head, baseBranch: state.branch };
 }
 
+export async function createPlanSandbox({ repoPath, plansDir, runId }) {
+  const state = await inspectRepo(repoPath);
+  if (!state.head) throw new Error('В репозитории нет HEAD commit; план невозможен');
+  const base = path.resolve(plansDir);
+  ensureDir(base);
+  const dir = path.join(base, `plan-${String(runId || id()).replace(/[^a-z0-9_-]/gi, '-')}-${id().slice(0, 5)}`);
+  await git(state.path, ['worktree', 'add', '--detach', dir, state.head]);
+  return { repoPath: state.path, path: dir, head: state.head, branch: state.branch };
+}
+
+export async function removePlanSandbox({ repoPath, path: dir }) {
+  if (!dir) return;
+  await git(repoPath, ['worktree', 'remove', '--force', dir], { allowFailure: true });
+}
+
 export async function statusWorktree(worktree, baseHead = '') {
   const porcelain = await git(worktree, ['status', '--porcelain=v1']);
   const files = porcelain.output ? porcelain.output.split('\n').filter(Boolean).map((line) => {
@@ -58,6 +73,56 @@ export async function commitWorktree(worktree, message, baseHead = '') {
   const commitSha = (await git(worktree, ['rev-parse', 'HEAD'])).output;
   const final = await statusWorktree(worktree, baseHead);
   return { commitSha, changedFiles: final.files, alreadyClean: false };
+}
+
+function safeRelative(file) {
+  const normalized = String(file || '').replace(/\\/g, '/').replace(/^\/+/, '');
+  if (!normalized || normalized.split('/').includes('..') || normalized.startsWith('.git/') || normalized === '.git') {
+    throw new Error(`Небезопасный путь изменения: ${file}`);
+  }
+  return normalized;
+}
+
+/**
+ * Explicit owner integration: copy only code/config files from the reviewed
+ * worktree commit into the current source branch. Project-memory docs are
+ * deliberately left to updateMemoryAfterTask, so source history is not
+ * overwritten by the AI branch snapshot.
+ */
+export async function integrateWorktree({ repoPath, worktree, commitSha, files = [], message = 'studio: integrate AI changes' }) {
+  const source = await inspectRepo(repoPath);
+  if (!source.head) throw new Error('Source repository не имеет HEAD');
+  if (source.dirty) throw new Error('Source repository содержит незакоммиченные изменения. Сначала зафиксируйте или уберите их; интеграция отменена.');
+  const worktreeState = await inspectRepo(worktree);
+  if (worktreeState.error) throw new Error(worktreeState.error);
+  await git(worktree, ['cat-file', '-e', `${commitSha}^{commit}`]);
+  const operations = [];
+  for (const entry of files) {
+    const file = safeRelative(typeof entry === 'string' ? entry : entry?.path || '');
+    if (file === 'AGENTS.md' || file.startsWith('docs/project-memory/') || file === 'docs/project-memory') continue;
+    const status = typeof entry === 'string' ? '' : String(entry.status || '').toUpperCase();
+    operations.push({ file, isDelete: status.includes('D') });
+  }
+  if (!operations.length) throw new Error('В run нет файлов кода для интеграции (память проекта обновляется отдельно)');
+  // Preflight every path before touching the source working tree.
+  for (const op of operations) {
+    if (!op.isDelete) await git(worktree, ['cat-file', '-e', `${commitSha}:${op.file}`]);
+  }
+  const applyFiles = [];
+  for (const op of operations) {
+    if (op.isDelete) {
+      await git(source.path, ['rm', '--ignore-unmatch', '--', op.file], { allowFailure: true });
+    } else {
+      await git(source.path, ['checkout', commitSha, '--', op.file]);
+    }
+    applyFiles.push(op.file);
+  }
+  if (!applyFiles.length) throw new Error('В run нет файлов кода для интеграции (память проекта обновляется отдельно)');
+  const changed = await git(source.path, ['status', '--porcelain=v1']);
+  if (!changed.output) throw new Error('После применения не осталось изменений для commit');
+  await git(source.path, ['-c', 'user.name=SAPUN Site Studio', '-c', 'user.email=studio@localhost', 'commit', '-m', message]);
+  const appliedSha = (await git(source.path, ['rev-parse', 'HEAD'])).output;
+  return { appliedSha, files: applyFiles, changedFiles: applyFiles, sourceHead: appliedSha };
 }
 
 export async function diffPatch(worktree, baseHead) {

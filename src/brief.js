@@ -100,7 +100,7 @@ export function parseBrief(text) {
     'Не покупать платные шаблоны, подписки, API и обязательные сервисы.',
     'Не изменять существующий клиентский сайт до выбора и утверждения шаблона.',
   ];
-  if (/ktm/i.test(t)) constraints.push('KTM: не менять текущий production-сайт и не запускать редизайн до решения владельца.');
+  if (/ktm/i.test(t)) constraints.push('Не менять текущий production-сайт клиента и не запускать редизайн до решения владельца.');
 
   const searchKeywords = [...new Set([
     business.key === 'electronics' ? 'electronics' : business.key,

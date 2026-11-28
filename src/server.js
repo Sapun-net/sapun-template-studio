@@ -13,6 +13,7 @@ import {
   getProjectTasks, getProjectTask, createProjectTask, updateProjectTask,
   getAgentRuns, getAgentRun, createAgentRun, updateAgentRun,
   getAgentCapabilities, saveAgentCapabilities, getReleases, saveRelease,
+  getProjectPermissions, saveProjectPermissions,
 } from './db.js';
 import { runSearch, ADAPTERS } from './search/index.js';
 import { captureCandidates } from './screenshots.js';
@@ -24,7 +25,7 @@ import { serveDir } from './static-preview.js';
 import { describeRuntime, startRuntime, stopRuntime, restartRuntime, reconcileRuntimes, stopAllRuntimes } from './runtime.js';
 import { discoverRunners, validateSelection, planWithHermes, executeWithHermes, stopRun, isRunAlive } from './agent-runner.js';
 import { inspectRepo, ensureProjectMemory, readProjectMemory, buildAgentContext, updateMemoryAfterTask, recordReleaseMemory } from './project-memory.js';
-import { createWorktree, statusWorktree, commitWorktree, diffPatch } from './worktree.js';
+import { createWorktree, createPlanSandbox, removePlanSandbox, statusWorktree, commitWorktree, integrateWorktree } from './worktree.js';
 import { startWorktreePreview, stopWorktreePreview, getWorktreePreview, listWorktreePreviews, stopAllWorktreePreviews } from './worktree-preview.js';
 import {
   DATA_DIR, ROOT, PUBLIC_DIR, DOWNLOAD_DIR, downloadFile, ensureDir, id, nowIso, sha256File, logStep, execFileP,
@@ -444,6 +445,23 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
+      if (rest === '/permissions' && req.method === 'GET') {
+        json(res, 200, { permissions: getProjectPermissions(projectId) });
+        return;
+      }
+
+      if (rest === '/permissions' && req.method === 'PATCH') {
+        const body = await readBody(req);
+        const permissions = saveProjectPermissions(projectId, {
+          allow_production: body.allow_production,
+          allow_deploy: body.allow_deploy,
+          allow_other_repos: body.allow_other_repos,
+          notes: body.notes,
+        });
+        json(res, 200, { permissions, project: getProject(projectId) });
+        return;
+      }
+
       if (rest === '/tasks' && req.method === 'GET') {
         json(res, 200, { tasks: getProjectTasks(projectId) });
         return;
@@ -478,31 +496,89 @@ const server = http.createServer(async (req, res) => {
           if (!task.plan_md) { json(res, 409, { error: 'Сначала подготовьте план' }); return; }
           if (task.agent_run_id) updateAgentRun(task.agent_run_id, { status: 'APPROVED', phase: 'approved' });
         }
-        if (fields.status === 'COMPLETED' && !['REVIEW', 'APPROVED'].includes(task.status)) {
-          json(res, 409, { error: 'Принять можно только задачу на review' }); return;
+        if (fields.status === 'ACCEPTED') {
+          if (task.status !== 'REVIEW') { json(res, 409, { error: 'Одобрить можно только результат на review' }); return; }
+          const run = task.agent_run_id ? getAgentRun(task.agent_run_id) : null;
+          if (!run?.worktree || !run.commit_sha) { json(res, 409, { error: 'У результата нет worktree/commit для последующей интеграции' }); return; }
+          const acceptedAt = nowIso();
+          updateAgentRun(run.id, { status: 'ACCEPTED', phase: 'accepted', accepted_at: acceptedAt });
+          const updated = updateProjectTask(task.id, { status: 'ACCEPTED', accepted_at: acceptedAt });
+          json(res, 200, { task: updated, project: getProject(projectId) });
+          return;
         }
         if (fields.status === 'COMPLETED') {
-          fields.result_md = body.result_md ? String(body.result_md) : task.result_md;
-          const run = task.agent_run_id ? getAgentRun(task.agent_run_id) : null;
-          const repo = getProjectRepo(projectId);
-          if (run) updateAgentRun(run.id, { status: 'COMPLETED', phase: 'completed', finished_at: nowIso() });
-          if (run && repo?.repo_path) {
-            try {
-              const changed = Array.isArray(run.changed_files) ? run.changed_files.map((f) => f.path || f) : [];
-              await updateMemoryAfterTask({
-                repoPath: repo.repo_path, project, task: { ...task, status: 'COMPLETED' },
-                run: { ...run, ...(task.branch ? { branch: task.branch } : {}) },
-                changedFiles: changed, commitSha: run.commit_sha || '', summary: run.result_md || '',
-              });
-              const state = await inspectRepo(repo.repo_path);
-              updateProjectRepo(projectId, { head_sha: state.head, status: state.dirty ? 'linked_dirty' : 'linked', last_checked_at: nowIso() });
-            } catch (err) {
-              json(res, 409, { error: `Результат принят, но память не зафиксирована в source Git: ${err.message}` });
-              return;
-            }
-          }
+          json(res, 409, { error: 'Одобрение не является интеграцией. Используйте POST /tasks/:id/apply после отдельного подтверждения.' });
+          return;
+        }
+        if (fields.status === 'RELEASED') {
+          json(res, 409, { error: 'Статус RELEASED фиксируется только через подтверждённый релиз с SHA и URL.' });
+          return;
         }
         json(res, 200, { task: updateProjectTask(task.id, fields), project: getProject(projectId) });
+        return;
+      }
+
+      const applyMatch = rest.match(/^\/tasks\/([^/]+)\/apply$/);
+      if (applyMatch && req.method === 'POST') {
+        const task = getProjectTask(applyMatch[1]);
+        if (!task || task.project_id !== projectId) { json(res, 404, { error: 'Задача не найдена' }); return; }
+        if (task.status !== 'ACCEPTED') { json(res, 409, { error: 'Сначала одобрите результат: статус задачи должен быть ACCEPTED' }); return; }
+        const run = task.agent_run_id ? getAgentRun(task.agent_run_id) : null;
+        if (!run || run.status !== 'ACCEPTED' || !run.worktree || !run.commit_sha) {
+          json(res, 409, { error: 'Нет одобренного worktree/commit для интеграции' }); return;
+        }
+        const repo = getProjectRepo(projectId);
+        if (!repo?.repo_path) { json(res, 409, { error: 'Source repository не привязан' }); return; }
+        try {
+          const integration = await integrateWorktree({
+            repoPath: repo.repo_path, worktree: run.worktree, commitSha: run.commit_sha,
+            files: run.changed_files || [], message: `studio: integrate ${task.title}`,
+          });
+          let memoryResult;
+          try {
+            memoryResult = await updateMemoryAfterTask({
+              repoPath: repo.repo_path, project: getProject(projectId),
+              task: { ...task, status: 'COMPLETED' },
+              run: { ...run, commit_sha: integration.appliedSha, branch: task.branch || run.branch },
+              changedFiles: integration.files, commitSha: integration.appliedSha,
+              summary: `Код интегрирован в source отдельным owner-действием. Applied commit: ${integration.appliedSha}.`,
+            });
+          } catch (memoryErr) {
+            const dirtyState = await inspectRepo(repo.repo_path);
+            updateProjectRepo(projectId, { head_sha: integration.appliedSha, status: dirtyState.dirty ? 'linked_dirty' : 'linked', last_checked_at: nowIso() });
+            updateAgentRun(run.id, {
+              status: 'COMPLETED', phase: 'integrated', applied_sha: integration.appliedSha,
+              source_head: integration.appliedSha, finished_at: nowIso(),
+            });
+            const appliedTask = updateProjectTask(task.id, {
+              status: 'COMPLETED', applied_sha: integration.appliedSha, source_head: integration.appliedSha,
+              changed_files_json: integration.changedFiles,
+            });
+            json(res, 200, {
+              task: appliedTask, run: getAgentRun(run.id), project: getProject(projectId),
+              integration: { appliedSha: integration.appliedSha, sourceHead: integration.appliedSha, changedFiles: integration.changedFiles },
+              memoryWarning: `Код применён, но source-память не закоммичена: ${memoryErr.message}`,
+            });
+            return;
+          }
+          const state = await inspectRepo(repo.repo_path);
+          const sourceHead = memoryResult.commitSha || state.head;
+          updateProjectRepo(projectId, { head_sha: sourceHead, status: state.dirty ? 'linked_dirty' : 'linked', last_checked_at: nowIso() });
+          updateAgentRun(run.id, {
+            status: 'COMPLETED', phase: 'integrated', applied_sha: integration.appliedSha,
+            source_head: sourceHead, finished_at: nowIso(),
+          });
+          const updated = updateProjectTask(task.id, {
+            status: 'COMPLETED', applied_sha: integration.appliedSha, source_head: sourceHead,
+            changed_files_json: integration.changedFiles,
+          });
+          json(res, 200, {
+            task: updated, run: getAgentRun(run.id), project: getProject(projectId),
+            integration: { appliedSha: integration.appliedSha, sourceHead, changedFiles: integration.changedFiles },
+          });
+        } catch (err) {
+          json(res, 409, { error: `Интеграция не выполнена: ${err.message}` });
+        }
         return;
       }
 
@@ -570,23 +646,30 @@ const server = http.createServer(async (req, res) => {
             const current = getAgentRun(run.id);
             if (current) updateAgentRun(run.id, { log_json: [...current.log, entry] });
           };
+          let sandbox = null;
           try {
             const discovery = (await discoverRunners()).find((r) => r.id === 'hermes');
+            sandbox = await createPlanSandbox({
+              repoPath: repo.repo_path, plansDir: path.join(DATA_DIR, 'plan-worktrees'), runId: run.id,
+            });
+            updateAgentRun(run.id, { worktree: sandbox.path });
             const result = await planWithHermes({
               discovery, model: run.requested_model, effort: run.requested_effort,
-              context: context.text, task, repoPath: repo.repo_path, runId: run.id,
+              context: context.text, task, repoPath: repo.repo_path, planDir: sandbox.path, runId: run.id,
               onLog, onPid: (pid) => updateAgentRun(run.id, { pid }),
             });
             updateAgentRun(run.id, {
               status: 'PLANNED', phase: 'plan', pid: 0, result_md: result.text,
               effective_model: result.effectiveModel, effective_effort: '',
-              usage_json: result.tokens || {}, finished_at: nowIso(),
+              usage_json: result.tokens || {}, finished_at: nowIso(), worktree: '',
             });
             updateProjectTask(task.id, { status: 'PLANNED', plan_md: result.text, agent_run_id: run.id });
             return { run: getAgentRun(run.id), plan: result.text };
           } catch (err) {
-            updateAgentRun(run.id, { status: err.code === 'STOPPED' ? 'STOPPED' : 'ERROR', pid: 0, error: err.message, finished_at: nowIso() });
+            updateAgentRun(run.id, { status: err.code === 'STOPPED' ? 'STOPPED' : 'ERROR', pid: 0, error: err.message, finished_at: nowIso(), worktree: '' });
             throw err;
+          } finally {
+            if (sandbox) await removePlanSandbox({ repoPath: sandbox.repoPath, path: sandbox.path });
           }
         });
         json(res, 202, { jobId: job.id, runId: run.id, taskId: task.id });
@@ -688,7 +771,7 @@ const server = http.createServer(async (req, res) => {
         const body = await readBody(req);
         const run = getAgentRun(String(body.runId || ''));
         if (!run || run.project_id !== projectId) { json(res, 404, { error: 'AI run не найден' }); return; }
-        if (!['REVIEW', 'COMPLETED'].includes(run.status)) { json(res, 409, { error: 'Preview доступен только после выполнения и проверки изменений' }); return; }
+        if (!['REVIEW', 'ACCEPTED', 'COMPLETED'].includes(run.status)) { json(res, 409, { error: 'Preview доступен только после выполнения и проверки изменений' }); return; }
         if (!run.worktree) { json(res, 409, { error: 'У run нет worktree с изменениями' }); return; }
         const existing = getWorktreePreview(run.id);
         if (existing) { json(res, 200, { preview: existing, existing: true }); return; }
@@ -731,15 +814,23 @@ const server = http.createServer(async (req, res) => {
           json(res, 400, { error: 'Релиз нельзя зафиксировать без подтверждённых releasedAt, SHA и URL' });
           return;
         }
+        let releaseTask = null;
+        if (body.taskId) {
+          releaseTask = getProjectTask(String(body.taskId));
+          if (!releaseTask || releaseTask.project_id !== projectId) { json(res, 409, { error: 'Задача для релиза не найдена в проекте' }); return; }
+          if (!['COMPLETED', 'RELEASED'].includes(releaseTask.status)) {
+            json(res, 409, { error: 'Релиз можно связать только с задачей, уже интегрированной в source (COMPLETED)' }); return;
+          }
+        }
         const release = saveRelease({
           projectId, version: String(body.version || ''), environment: String(body.environment || 'preview'),
           sha: String(body.sha), url: String(body.url), prUrl: String(body.prUrl || ''),
           summary: String(body.summary || ''), checks: body.checks || [], evidence: body.evidence || [],
           rollback: String(body.rollback || ''), releasedAt: String(body.releasedAt),
         });
-        if (body.taskId) {
-          const task = getProjectTask(String(body.taskId));
-          if (task?.project_id === projectId) updateProjectTask(task.id, { status: 'RELEASED', released_sha: String(body.sha) });
+        if (releaseTask) {
+          updateProjectTask(releaseTask.id, { status: 'RELEASED', released_sha: String(body.sha) });
+          if (releaseTask.agent_run_id) updateAgentRun(releaseTask.agent_run_id, { status: 'RELEASED', phase: 'released' });
         }
         let memoryWarning = '';
         const repo = getProjectRepo(projectId);

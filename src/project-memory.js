@@ -93,7 +93,7 @@ export async function ensureProjectMemory({ project, repoPath, commit = false })
   }
   const agentsPath = path.join(root, 'AGENTS.md');
   if (!fs.existsSync(agentsPath)) {
-    await fsp.writeFile(agentsPath, `# AGENTS.md\n\nКороткий вход для любого AI-исполнителя.\n\n1. Прочитай \`${MEMORY_DIR}/PROJECT.md\`, \`CURRENT_STATE.md\`, \`DECISIONS.md\`, \`KNOWN_ISSUES.md\` и \`HANDOFF.md\`.\n2. Прочитай \`docs/template-reference/TEMPLATE-LOCK.md\` — это защищённый визуальный контракт.\n3. Не меняй защищённые элементы без отдельного решения владельца.\n4. Результат задачи должен обновить память проекта, но не выдавай предположения за утверждённые решения.\n`, 'utf8');
+    await fsp.writeFile(agentsPath, `# AGENTS.md\n\nКороткий вход для любого AI-исполнителя.\n\n1. Прочитай \`${MEMORY_DIR}/PROJECT.md\`, \`CURRENT_STATE.md\`, \`DECISIONS.md\`, \`KNOWN_ISSUES.md\` и \`HANDOFF.md\`.\n2. Прочитай \`docs/template-reference/TEMPLATE-LOCK.md\` — это защищённый визуальный контракт.\n3. Не меняй защищённые элементы без отдельного решения владельца.\n4. Работай только в переданном worktree этого проекта. Не интегрируй в source, не делай push/merge/deploy и не заявляй, что код внедрён, пока владелец отдельно не применил результат.\n5. Память обновляется после одобрения и отдельной интеграции; не выдавай предположения или изменения в ветке за утверждённые факты.\n`, 'utf8');
     created.push('AGENTS.md');
   } else {
     skipped.push('AGENTS.md');
@@ -143,8 +143,10 @@ export async function readProjectMemory(repoPath) {
 
 export async function buildAgentContext({ project, repoPath, task = null }) {
   const memory = await readProjectMemory(repoPath);
+  const permissions = project.permissions || {};
   const parts = [];
   parts.push(`# PROJECT CONTEXT\nProject: ${project.name}\nProject ID: ${project.id}`);
+  parts.push(`# PROJECT PERMISSIONS\nAllowed source repository: ${memory.repo.path}\nAllowed AI write scope: the isolated execution worktree of this project only\nSource integration: only by explicit owner action after acceptance; AI must not apply or merge into source\nOther repositories: ${permissions.allow_other_repos ? 'allowed by owner policy' : 'DENIED'}\nProduction: ${permissions.allow_production ? 'policy enabled by owner; still requires a separate deployment action' : 'DENIED'}\nDeploy: ${permissions.allow_deploy ? 'policy enabled by owner; still requires a separate deployment action' : 'DENIED'}\nOwner policy notes: ${permissions.notes || '—'}`);
   parts.push(`# GIT STATE\nRoot: ${memory.repo.path}\nBranch: ${memory.repo.branch}\nHEAD: ${memory.repo.head}\nDirty: ${memory.repo.dirty ? 'yes' : 'no'}\nRemote: ${memory.repo.remote || 'none'}`);
   if (task) parts.push(`# OWNER TASK\nTitle: ${task.title}\nDescription:\n${task.description}`);
   const order = ['AGENTS.md', 'PROJECT.md', 'CURRENT_STATE.md', 'DECISIONS.md', 'KNOWN_ISSUES.md', 'HANDOFF.md', 'TEMPLATE-LOCK.md', 'CHANGELOG.md', 'RELEASES.md'];
@@ -155,7 +157,7 @@ export async function buildAgentContext({ project, repoPath, task = null }) {
     }
   }
   parts.push(`# RECENT COMMITS\n${memory.repo.commits.map((c) => `${c.sha} ${c.date} ${c.subject}`).join('\n') || 'none'}`);
-  parts.push(`# RULES FOR THIS RUN\n- Do not change protected composition from TEMPLATE-LOCK.md without a separate owner decision.\n- Do not invent facts, prices, clients, releases or tests.\n- Do not modify production, SAPUN secrets, or KTM repositories.\n- Work only inside the provided test project and its current branch/worktree.\n- Treat project-memory as context, not as permission to ignore the owner's task.`);
+  parts.push(`# RULES FOR THIS RUN\n- Work only inside the execution worktree provided for this project. Do not read or modify unrelated repositories.\n- Do not apply, commit into, merge into, push, deploy, or publish the source repository. Those are separate owner actions.\n- ${permissions.allow_production ? 'Production policy is enabled for this project, but production actions still require explicit owner approval.' : 'Production is denied for this project.'}\n- ${permissions.allow_deploy ? 'Deploy policy is enabled for this project, but deploy still requires explicit owner approval.' : 'Deploy is denied for this project.'}\n- Do not change protected composition from TEMPLATE-LOCK.md without a separate owner decision.\n- Do not invent facts, prices, clients, releases or tests.\n- Do not handle SAPUN secrets or credentials.\n- Treat project-memory as context, not as permission to ignore the owner's task.`);
   const text = parts.join('\n\n');
   return { text: text.slice(0, MAX_CONTEXT_CHARS), sha256: memory.sha256, memory };
 }
@@ -171,10 +173,14 @@ export async function updateMemoryAfterTask({ repoPath, project, task, run, chan
   const dir = path.join(root, MEMORY_DIR);
   await fsp.mkdir(dir, { recursive: true });
   const now = new Date().toISOString();
+  const applied = task.status === 'COMPLETED';
+  const nextAction = applied
+    ? 'Проверить source commit и при необходимости выпустить подтверждённый релиз отдельным действием; публикация ещё не выполнялась.'
+    : 'Проверить локальный preview и одобрить работу владельцем; source ещё не изменён.';
   const files = {
     'CURRENT_STATE.md': `## ${now}\n\n- Задача: ${task.title}\n- Статус: ${task.status}\n- Runner: ${run.runner}\n- Model: ${run.requested_model || '—'}\n- Effort: ${run.requested_effort || '—'} (передано, не подтверждено)\n- Branch: ${run.branch || '—'}\n- Commit: ${commitSha || '—'}\n- Изменённые файлы: ${changedFiles.join(', ') || '—'}\n`,
     'CHANGELOG.md': `## ${now} — ${task.title}\n\n${summary || 'Изменение выполнено AI-исполнителем в отдельной ветке.'}\n\n- Runner: ${run.runner}\n- Model: ${run.requested_model || '—'}\n- Effort: ${run.requested_effort || '—'} (передано, не подтверждено)\n- Commit: ${commitSha || '—'}\n- Файлы: ${changedFiles.join(', ') || '—'}\n`,
-    'HANDOFF.md': `## ${now}\n\n### Current state\n\n${task.title}: ${task.status}. ${summary || ''}\n\n### Evidence\n\n- Branch: ${run.branch || '—'}\n- Commit: ${commitSha || '—'}\n- Changed files: ${changedFiles.join(', ') || '—'}\n\n### Exact next action\n\nПроверить локальный preview и принять результат владельцем.\n\n### Forbidden scope\n\nНе менять защищённую композицию без отдельного решения владельца.\n\n### Acceptance\n\nВладелец видит diff, preview и принимает либо возвращает задачу на доработку.\n`,
+    'HANDOFF.md': `## ${now}\n\n### Current state\n\n${task.title}: ${task.status}. ${summary || ''}\n\n### Evidence\n\n- Branch: ${run.branch || '—'}\n- Commit: ${commitSha || '—'}\n- Source applied: ${applied ? 'yes' : 'no — только worktree'}\n- Changed files: ${changedFiles.join(', ') || '—'}\n\n### Exact next action\n\n${nextAction}\n\n### Forbidden scope\n\nНе менять защищённую композицию без отдельного решения владельца. Публикация и deploy не выполняются этим действием.\n\n### Acceptance\n\n${applied ? 'Source commit проверен; релиз при необходимости подтверждается отдельно.' : 'Владелец видит diff, preview и одобряет либо возвращает задачу на доработку.'}\n`,
   };
   const updated = [];
   for (const [name, section] of Object.entries(files)) {

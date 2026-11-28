@@ -46,7 +46,7 @@
 ![AI-разработчик: реальный исполнитель, модели и усилие](docs/pilot/agent/agent-03-runner-model-effort.png)
 ![AI-разработчик: план ожидает утверждения](docs/pilot/agent/agent-04-plan-approval.png)
 ![AI-разработчик: отчёт и changed files](docs/pilot/agent/agent-06-execution-review.png)
-![Память проекта в Git после принятия](docs/pilot/agent/agent-08-memory-after-restart.png)
+![Память проекта в Git после отдельного применения](docs/pilot/agent/agent-09-memory-after-apply.png)
 
 ## Запуск
 
@@ -153,16 +153,20 @@ GET  /api/jobs/:jobId
 3. **«Подготовить план»** — единственный AI-вызов до утверждения. План сохраняется в задаче. Открытие страницы не вызывает модель.
 4. Владелец отдельно нажимает **«Утвердить план»**, затем **«Запустить разработку»**. Изменения выполняются в новом Git worktree/ветке; исходная рабочая копия и её runtime не меняются.
 5. После выполнения студия показывает журнал, commit, changed files и **«Запустить проект с AI-изменениями»** на вкладке «Проект» или в run (отдельный preview на `127.0.0.1:4900–4999`). Это тот же проект, но отдельная ветка, поэтому source runtime не затрагивается.
-6. **«Принять результат»** переводит задачу в `COMPLETED` и записывает подтверждённый changelog/handoff в память source-репозитория отдельным docs-коммитом. Merge, push, deploy и публикация клиентского сайта не выполняются.
-7. Релиз фиксируется только при подтверждённых SHA и URL во вкладке **«Релизы»**; нажатие кнопки само по себе не считается успешной публикацией.
+6. **«Одобрить работу»** переводит задачу в `ACCEPTED`: код остаётся в отдельном worktree, source и его память не меняются, никаких заявлений о внедрении нет.
+7. **«Применить в исходный проект»** — отдельное действие владельца: выбранные изменённые файлы переносятся из reviewed commit в source, создаётся integration-коммит, затем память source фиксирует `COMPLETED` и applied SHA. Push, merge, deploy и публикация не выполняются.
+8. Релиз фиксируется отдельно при подтверждённых SHA и URL во вкладке **«Релизы»**; только это действие переводит связанную задачу в `RELEASED`. Например, preview URL или кнопка публикации сами по себе не считаются релизом.
+
+Во вкладке **«Память»** для каждого привязанного проекта задаются его собственные разрешения: `allow_other_repos`, `allow_production`, `allow_deploy` по умолчанию выключены. Контекст агента получает имя проекта, путь привязанного репозитория и эти флаги; глобального запрета конкретного клиента (KTM) в общем контексте нет. Интеграция в source всегда остаётся отдельным owner-действием и не выдаётся агенту как разрешение.
 
 API:
 
 ```text
 GET  /api/projects/:id/repo              POST /api/projects/:id/repo {repoPath}
 GET  /api/projects/:id/memory            POST /api/projects/:id/memory/init
+GET  /api/projects/:id/permissions       PATCH /api/projects/:id/permissions
 GET  /api/projects/:id/tasks             POST /api/projects/:id/tasks
-PATCH /api/projects/:id/tasks/:taskId
+PATCH /api/projects/:id/tasks/:taskId    POST /api/projects/:id/tasks/:taskId/apply
 GET  /api/projects/:id/agent             POST /api/projects/:id/agent/discover
 POST /api/projects/:id/agent/plan        POST /api/projects/:id/agent/execute
 POST /api/projects/:id/agent/stop        POST /api/projects/:id/agent/preview
@@ -174,6 +178,7 @@ GET  /api/projects/:id/releases          POST /api/projects/:id/releases
 
 - Hermes — единственный исполнитель с реализованным запуском. Codex CLI и Claude Code установлены, но их адаптеры не выдаются за рабочие.
 - Для DeepSeek фактическое применение `effort` не подтверждается провайдером в ответе; в истории показывается **«передано, не подтверждено»**, а `effective model` — только если Hermes вернул model event.
+- **PLAN ONLY** выполняется в отдельном detached worktree; исходный репозиторий проверяется до и после, а при любом изменении план отклоняется. Выполнение идёт в другом worktree; source не меняется до отдельного apply.
 - AI-worktree не является системной песочницей macOS: процесс получает права пользователя. Секреты в него не передаются через env, но запускать следует только доверенный локальный агент.
 - Агент может изменить `TEMPLATE-LOCK.md`; такая попытка блокируется до отдельного решения владельца. Автоматического дизайнерского «улучшения» нет.
 - Preview AI-ветки — локальный, без публикации. Merge/deploy выполняются только отдельным действием владельца (в этой версии интерфейса их нет).
@@ -190,7 +195,7 @@ GET  /api/projects/:id/releases          POST /api/projects/:id/releases
 | Утверждение | Hexashop, TemplateMo Free License, `sha256:17b7d176…59c66` |
 | Build | `data/workspaces/batumi-home-…/` с `site/`, `HANDOFF.md`, `TEMPLATE-LOCK.md`, лицензиями и 6 эталонами |
 | Runtime | KTM/Commerceplate: запуск кнопкой, HTTP 200, каталог/товар/корзина, 390 px, stop/restart — PASS |
-| AI memory / worktree | отдельный тестовый репозиторий: init памяти, Hermes `deepseek-flash` / `high`, план → ручное утверждение → worktree → review → accept; повторное открытие сохраняет историю — PASS |
+| AI memory / worktree | отдельный тестовый репозиторий: init памяти, Hermes `deepseek-flash` / `high`, plan-only snapshot → ручное утверждение → worktree → review → accept без source → отдельный apply в source → memory; повторное открытие сохраняет историю — PASS |
 | AI preview | статический worktree отвечает на `127.0.0.1:4900`, новый текст найден в HTML; source/runtime не изменялись — PASS |
 | Fidelity | `MATCH`: desktop pixel diff 4.2%, mobile 16.7% (клиентский текст отличается) |
 | Перезапуск | проект, выбор, lock, build и review сохраняются в SQLite |

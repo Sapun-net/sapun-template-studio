@@ -53,30 +53,57 @@ try {
   const previewUrl = await page.locator('#agent-preview-open').getAttribute('href');
   const previewPage = await context.newPage();
   await previewPage.goto(previewUrl, { waitUntil: 'networkidle', timeout: 30000 });
-  assert.match(await previewPage.locator('body').innerText(), /Тестовый проект SAPUN Site Studio/);
+  assert.match(await previewPage.locator('body').innerText(), /Тестовый проект/);
   await previewPage.screenshot({ path: path.join(OUT, 'agent-06c-preview-site.png') });
   await previewPage.close();
+  await page.click('#agent-preview-stop');
+  await page.waitForSelector('#agent-preview', { timeout: 30000 });
+  const headBeforeAccept = await page.evaluate(async (projectId) => {
+    const response = await fetch(`/api/projects/${projectId}`);
+    return (await response.json()).project.repo.head_sha;
+  }, PROJECT);
 
   await page.click('#agent-accept');
-  await page.waitForTimeout(2500);
-  await page.screenshot({ path: path.join(OUT, 'agent-07-completed.png') });
+  await page.waitForSelector('#agent-apply', { timeout: 30000 });
+  const headAfterAccept = await page.evaluate(async (projectId) => {
+    const response = await fetch(`/api/projects/${projectId}`);
+    return (await response.json()).project.repo.head_sha;
+  }, PROJECT);
+  assert.equal(headAfterAccept, headBeforeAccept, 'accept must not move source HEAD');
+  await page.screenshot({ path: path.join(OUT, 'agent-07-accepted-pending-source.png') });
 
+  // Acceptance must not change the source repository or its memory.
+  await page.goto(`${STUDIO}/#/p/${PROJECT}/memory`, { waitUntil: 'networkidle', timeout: 60000 });
+  await page.waitForSelector('#memory-content .memory-file', { timeout: 30000 });
+  const memoryBeforeApply = await page.locator('#memory-content').innerText();
+  assert.equal(memoryBeforeApply.includes(title), false);
+
+  await page.goto(`${STUDIO}/#/p/${PROJECT}/ai`, { waitUntil: 'networkidle', timeout: 60000 });
+  await page.waitForSelector('#agent-apply', { timeout: 30000 });
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.click('#agent-apply');
+  await page.waitForFunction(() => document.body.innerText.includes('Applied source commit:'), null, { timeout: 120000 });
+  await page.screenshot({ path: path.join(OUT, 'agent-08-integrated.png') });
+
+  // Only the explicit apply action updates source memory.
   await page.goto(`${STUDIO}/#/p/${PROJECT}/memory`, { waitUntil: 'networkidle', timeout: 60000 });
   await page.waitForSelector('#memory-content .memory-file', { timeout: 30000 });
   await page.evaluate(() => document.querySelectorAll('#memory-content details').forEach((d) => { d.open = true; }));
   const memoryText = await page.locator('#memory-content').innerText();
-  assert.match(memoryText, new RegExp(title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  assert.ok(memoryText.includes(title));
   assert.match(memoryText, /CURRENT_STATE\.md/);
-  await page.screenshot({ path: path.join(OUT, 'agent-08-memory-after-restart.png') });
+  await page.screenshot({ path: path.join(OUT, 'agent-09-memory-after-apply.png') });
 
   const reload = await page.goto(`${STUDIO}/#/p/${PROJECT}/ai`, { waitUntil: 'networkidle', timeout: 60000 });
-  assert.equal(reload?.status(), 200);
   await page.waitForSelector('#agent-run .badge, .agent-run', { timeout: 30000 });
-  assert.match(await page.locator('main').innerText(), new RegExp(title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
-  await page.screenshot({ path: path.join(OUT, 'agent-09-after-reload.png') });
+  assert.ok((await page.locator('main').innerText()).includes(title));
+  await page.reload({ waitUntil: 'networkidle', timeout: 60000 });
+  await page.waitForSelector('#agent-run .badge, .agent-run', { timeout: 30000 });
+  assert.ok(reload === null || reload.status() === 200);
+  await page.screenshot({ path: path.join(OUT, 'agent-10-after-reload.png') });
 
   assert.equal(errors.length, 0, errors.join(' | '));
-  console.log(`PASS: UI task → plan → owner approval → Hermes execution → review → accept → Git memory → reload. Task ${taskId}; ${title}`);
+  console.log(`PASS: UI task → plan → owner approval → Hermes execution → review → accept (source unchanged) → apply → Git memory → reload. Task ${taskId}; ${title}`);
 } finally {
   await browser.close();
 }

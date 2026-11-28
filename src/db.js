@@ -132,6 +132,14 @@ CREATE TABLE IF NOT EXISTS project_repos (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS project_permissions (
+  project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+  allow_production INTEGER NOT NULL DEFAULT 0,
+  allow_deploy INTEGER NOT NULL DEFAULT 0,
+  allow_other_repos INTEGER NOT NULL DEFAULT 0,
+  notes TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS project_tasks (
   id TEXT PRIMARY KEY,
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -147,6 +155,9 @@ CREATE TABLE IF NOT EXISTS project_tasks (
   changed_files_json TEXT NOT NULL DEFAULT '[]',
   agent_run_id TEXT NOT NULL DEFAULT '',
   released_sha TEXT NOT NULL DEFAULT '',
+  accepted_at TEXT NOT NULL DEFAULT '',
+  applied_sha TEXT NOT NULL DEFAULT '',
+  source_head TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -169,6 +180,9 @@ CREATE TABLE IF NOT EXISTS agent_runs (
   worktree TEXT NOT NULL DEFAULT '',
   changed_files_json TEXT NOT NULL DEFAULT '[]',
   commit_sha TEXT NOT NULL DEFAULT '',
+  accepted_at TEXT NOT NULL DEFAULT '',
+  applied_sha TEXT NOT NULL DEFAULT '',
+  source_head TEXT NOT NULL DEFAULT '',
   context_sha256 TEXT NOT NULL DEFAULT '',
   usage_json TEXT NOT NULL DEFAULT '{}',
   started_at TEXT NOT NULL DEFAULT '',
@@ -212,6 +226,18 @@ export function getDb() {
     db.exec('PRAGMA journal_mode = WAL;');
     db.exec('PRAGMA foreign_keys = ON;');
     db.exec(SCHEMA);
+    for (const sql of [
+      "ALTER TABLE project_tasks ADD COLUMN accepted_at TEXT NOT NULL DEFAULT ''",
+      "ALTER TABLE project_tasks ADD COLUMN applied_sha TEXT NOT NULL DEFAULT ''",
+      "ALTER TABLE project_tasks ADD COLUMN source_head TEXT NOT NULL DEFAULT ''",
+      "ALTER TABLE agent_runs ADD COLUMN accepted_at TEXT NOT NULL DEFAULT ''",
+      "ALTER TABLE agent_runs ADD COLUMN applied_sha TEXT NOT NULL DEFAULT ''",
+      "ALTER TABLE agent_runs ADD COLUMN source_head TEXT NOT NULL DEFAULT ''",
+    ]) {
+      try { db.exec(sql); } catch (err) {
+        if (!/duplicate column name/i.test(String(err.message))) throw err;
+      }
+    }
   }
   return db;
 }
@@ -274,6 +300,7 @@ export function getProject(pid) {
   p.builds = getBuilds(pid);
   p.reviews = getReviews(pid);
   p.repo = getProjectRepo(pid);
+  p.permissions = getProjectPermissions(pid);
   p.tasks = getProjectTasks(pid);
   p.agentRuns = getAgentRuns(pid);
   p.releases = getReleases(pid);
@@ -601,6 +628,37 @@ export function updateProjectRepo(projectId, fields = {}) {
   return getProjectRepo(projectId);
 }
 
+export function getProjectPermissions(projectId) {
+  const row = getDb().prepare('SELECT * FROM project_permissions WHERE project_id = ?').get(projectId);
+  return {
+    project_id: projectId,
+    allow_production: Boolean(row?.allow_production),
+    allow_deploy: Boolean(row?.allow_deploy),
+    allow_other_repos: Boolean(row?.allow_other_repos),
+    notes: row?.notes || '',
+    updated_at: row?.updated_at || '',
+  };
+}
+
+export function saveProjectPermissions(projectId, fields = {}) {
+  const current = getProjectPermissions(projectId);
+  const ts = nowIso();
+  const value = {
+    allow_production: fields.allow_production === undefined ? current.allow_production : Boolean(fields.allow_production),
+    allow_deploy: fields.allow_deploy === undefined ? current.allow_deploy : Boolean(fields.allow_deploy),
+    allow_other_repos: fields.allow_other_repos === undefined ? current.allow_other_repos : Boolean(fields.allow_other_repos),
+    notes: fields.notes === undefined ? current.notes : String(fields.notes || ''),
+  };
+  getDb().prepare(`INSERT INTO project_permissions
+    (project_id,allow_production,allow_deploy,allow_other_repos,notes,updated_at)
+    VALUES (?,?,?,?,?,?)
+    ON CONFLICT(project_id) DO UPDATE SET
+      allow_production=excluded.allow_production, allow_deploy=excluded.allow_deploy,
+      allow_other_repos=excluded.allow_other_repos, notes=excluded.notes, updated_at=excluded.updated_at`)
+    .run(projectId, value.allow_production ? 1 : 0, value.allow_deploy ? 1 : 0, value.allow_other_repos ? 1 : 0, value.notes, ts);
+  return getProjectPermissions(projectId);
+}
+
 export function getProjectTasks(projectId) {
   return getDb().prepare('SELECT * FROM project_tasks WHERE project_id = ? ORDER BY created_at DESC').all(projectId).map(hydrateTask);
 }
@@ -622,7 +680,7 @@ export function createProjectTask({ projectId, title, description, type = 'impro
 }
 
 export function updateProjectTask(taskId, fields = {}) {
-  const allowed = ['title', 'description', 'type', 'priority', 'status', 'attachment_json', 'plan_md', 'result_md', 'branch', 'changed_files_json', 'agent_run_id', 'released_sha'];
+  const allowed = ['title', 'description', 'type', 'priority', 'status', 'attachment_json', 'plan_md', 'result_md', 'branch', 'changed_files_json', 'agent_run_id', 'released_sha', 'accepted_at', 'applied_sha', 'source_head'];
   const sets = [];
   const vals = [];
   for (const [key, value] of Object.entries(fields)) {
@@ -657,7 +715,7 @@ export function createAgentRun({ projectId, taskId = '', runner, requestedModel,
 }
 
 export function updateAgentRun(runId, fields = {}) {
-  const allowed = ['task_id', 'runner', 'requested_model', 'requested_effort', 'effective_model', 'effective_effort', 'status', 'phase', 'pid', 'log_json', 'result_md', 'error', 'branch', 'worktree', 'changed_files_json', 'commit_sha', 'context_sha256', 'usage_json', 'started_at', 'finished_at'];
+  const allowed = ['task_id', 'runner', 'requested_model', 'requested_effort', 'effective_model', 'effective_effort', 'status', 'phase', 'pid', 'log_json', 'result_md', 'error', 'branch', 'worktree', 'changed_files_json', 'commit_sha', 'accepted_at', 'applied_sha', 'source_head', 'context_sha256', 'usage_json', 'started_at', 'finished_at'];
   const sets = [];
   const vals = [];
   for (const [key, value] of Object.entries(fields)) {
