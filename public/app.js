@@ -1272,19 +1272,172 @@ async function startBuild(project) {
   } catch (err) { toast(err.message, true); }
 }
 
-/* ---------------- Build ---------------- */
+/* ---------------- Build / Local runtime ---------------- */
+const RUNTIME_STATUS = {
+  READY: ['Готов к запуску', ''],
+  AUTHORIZATION_REQUIRED: ['Нужно разрешение', 'warn'],
+  INSTALLING: ['Установка зависимостей', 'warn'],
+  STARTING: ['Запуск', 'warn'],
+  RUNNING: ['Работает', 'ok'],
+  STOPPING: ['Остановка', 'warn'],
+  STOPPED: ['Остановлен', ''],
+  ERROR: ['Ошибка', 'err'],
+  UNSUPPORTED: ['Нужна интеграция', 'err'],
+};
+
+function runtimeStatusBadge(status) {
+  const [label, cls] = RUNTIME_STATUS[status] || [status || 'Неизвестно', ''];
+  return `<span class="badge ${cls}">${esc(label)}</span>`;
+}
+
+function runtimeLogsHtml(logs = []) {
+  const rows = logs.slice(-35).map((entry) => `<div><span class="t">${new Date(entry.at).toLocaleTimeString('ru-RU')}</span>${esc(entry.message)}</div>`).join('');
+  return `<details class="runtime-logs" ${logs.length ? '' : 'open'}><summary>Журнал запуска · ${logs.length}</summary><pre>${rows || 'Пока пусто'}</pre></details>`;
+}
+
+function runtimePanelHtml(project, build, runtime) {
+  const status = runtime?.status || 'READY';
+  const busy = ['INSTALLING', 'STARTING', 'STOPPING'].includes(status);
+  const unsupported = status === 'UNSUPPORTED' || runtime?.supported === false;
+  const running = status === 'RUNNING' && runtime?.url;
+  const showStart = !unsupported && !busy && !running;
+  const auth = runtime?.requiresAuthorization;
+  const message = unsupported
+    ? (runtime?.reason || 'Для этого проекта нет поддерживаемого адаптера запуска.')
+    : running
+      ? `Локальный сайт работает. Открывайте его в браузере; процесс управляется студией.`
+      : status === 'ERROR'
+        ? (runtime?.error || 'Запуск завершился ошибкой. Повторите попытку и посмотрите журнал.')
+        : status === 'AUTHORIZATION_REQUIRED' || auth
+          ? 'Перед первым запуском нужно однократное разрешение на установку зависимостей и запуск скриптов выбранного шаблона.'
+          : status === 'STOPPED'
+            ? 'Сайт остановлен. Повторный запуск не требует повторной установки зависимостей.'
+            : 'Проект подготовлен. Нажмите «Запустить проект» — студия сама установит зависимости и поднимет локальный сервер.';
+  return `
+    <div class="runtime-panel">
+      <div class="runtime-hero">
+        <div>
+          <div class="kicker muted">Локальный запуск</div>
+          <div class="chip-row" style="margin:8px 0">${runtimeStatusBadge(status)}<span class="badge">${esc(runtime?.stackLabel || 'определяю стек…')}</span></div>
+          <p class="runtime-message">${esc(message)}</p>
+          ${running ? `<p class="runtime-url"><a href="${esc(runtime.url)}" target="_blank" rel="noreferrer">${esc(runtime.url)} ↗</a></p>` : ''}
+        </div>
+        <div class="chip-row runtime-actions">
+          ${running ? `<a class="btn btn-accent" id="runtime-open" href="${esc(runtime.url)}" target="_blank" rel="noreferrer">Открыть сайт ↗</a><button class="btn btn-ghost" id="runtime-stop">Остановить</button><button class="btn btn-ghost btn-sm" id="runtime-restart">Перезапустить</button>` : ''}
+          ${showStart ? `<button class="btn btn-accent" id="runtime-start">${status === 'ERROR' ? 'Повторить запуск' : 'Запустить проект'}</button>` : ''}
+          ${busy ? `<span class="badge warn">Процесс выполняется…</span>` : ''}
+        </div>
+      </div>
+      ${unsupported ? '<p class="hint">Исходники и контракт сохранены. Для запуска нужен адаптер поддерживаемого стека (static, Vite или Next.js) либо интеграция.</p>' : ''}
+      ${runtime?.error && status !== 'UNSUPPORTED' ? `<p class="runtime-error">${esc(runtime.error)}</p>` : ''}
+      ${runtimeLogsHtml(runtime?.logs || [])}
+    </div>`;
+}
+
+async function loadRuntime(project, build) {
+  const panel = $('#runtime-panel');
+  if (!panel || !build) return;
+  panel.innerHTML = '<div class="runtime-panel"><p class="hint">Проверяю локальный runtime…</p></div>';
+  try {
+    const data = await api(`/api/projects/${encodeURIComponent(project.id)}/runtime?buildId=${encodeURIComponent(build.id)}`);
+    const runtime = data.runtime;
+    panel.innerHTML = runtimePanelHtml(project, build, runtime);
+    $('#runtime-start')?.addEventListener('click', () => {
+      if (runtime.requiresAuthorization) openRuntimeConsent(project, build, runtime);
+      else startRuntime(project, build, false);
+    });
+    $('#runtime-open')?.addEventListener('click', (e) => {
+      // Let the browser own the new tab; if the popup is blocked the URL remains clickable below.
+      e.currentTarget.setAttribute('aria-label', 'Открыть локальный сайт');
+    });
+    $('#runtime-stop')?.addEventListener('click', () => stopRuntimeUi(project, build));
+    $('#runtime-restart')?.addEventListener('click', () => restartRuntimeUi(project, build));
+  } catch (err) {
+    panel.innerHTML = `<div class="runtime-panel"><p class="runtime-error">${esc(err.message)}</p><button class="btn btn-ghost btn-sm" id="runtime-retry">Проверить снова</button></div>`;
+    $('#runtime-retry')?.addEventListener('click', () => loadRuntime(project, build));
+  }
+}
+
+function openRuntimeConsent(project, build, runtime) {
+  closeModal();
+  const modal = $('#modal-root');
+  modal.innerHTML = `<div class="modal-backdrop selection-backdrop"><div class="modal runtime-consent" role="dialog" aria-modal="true" aria-labelledby="runtime-consent-title">
+    <div class="modal-head"><div><div class="kicker">Однократное разрешение</div><h2 id="runtime-consent-title">Разрешить запуск проекта?</h2></div><button class="modal-close" data-runtime-consent-close aria-label="Закрыть">×</button></div>
+    <div class="modal-body">
+      <p>Студия установит зависимости из <code>package.json</code> и запустит dev-сервер выбранного шаблона в его рабочей папке. Это сторонний код; он не получает переменные SAPUN, SSH/GitHub/Gmail-токены и доступ к production.</p>
+      <p class="hint">На macOS полноценная системная песочница для Node-процессов недоступна. Разрешение действует только для сборки <code>${esc(build.id)}</code>; его можно отозвать, остановив проект.</p>
+      <p class="hint">Стек: <strong>${esc(runtime.stackLabel)}</strong> · рабочая папка: <code>${esc(runtime.runtimeDir || build.workspace_path)}</code></p>
+      <div class="chip-row" style="margin-top:18px"><button class="btn btn-accent" id="runtime-consent-run">Разрешить и запустить</button><button class="btn btn-ghost" id="runtime-consent-cancel">Отмена</button></div>
+    </div>
+  </div></div>`;
+  const close = () => closeModal();
+  modal.querySelectorAll('[data-runtime-consent-close], #runtime-consent-cancel').forEach((b) => b.addEventListener('click', close));
+  $('#runtime-consent-run').onclick = () => { closeModal(); startRuntime(project, build, true); };
+  document.addEventListener('keydown', escClose);
+}
+
+async function startRuntime(project, build, authorized) {
+  const panel = $('#job-panel');
+  if (panel) panel.innerHTML = '<div class="job-panel"><div class="job-head"><strong>Запускаю локальный сайт…</strong><span class="badge">running</span></div><div class="job-log" id="job-log"></div><div class="progress-bar"><i></i></div></div>';
+  try {
+    const { jobId } = await api(`/api/projects/${encodeURIComponent(project.id)}/runtime/start`, {
+      method: 'POST', body: { buildId: build.id, authorized: Boolean(authorized) },
+    });
+    await pollJob(jobId, {
+      onLog: (job) => {
+        const log = $('#job-log');
+        if (log) log.innerHTML = job.log.slice(-30).map((l) => `<div><span class="t">${new Date(l.at).toLocaleTimeString('ru-RU')}</span>${esc(l.message)}</div>`).join('');
+      },
+      onDone: async () => {
+        await loadRuntime(project, build);
+        toast('Локальный сайт запущен');
+      },
+    });
+  } catch (err) {
+    await loadRuntime(project, build);
+    toast(err.message, true);
+  }
+}
+
+async function stopRuntimeUi(project, build) {
+  try {
+    const data = await api(`/api/projects/${encodeURIComponent(project.id)}/runtime/stop`, { method: 'POST', body: { buildId: build.id } });
+    await loadRuntime(project, build);
+    toast(data.runtime?.status === 'STOPPED' ? 'Сайт остановлен' : 'Процесс остановлен');
+  } catch (err) {
+    toast(err.message, true);
+    await loadRuntime(project, build);
+  }
+}
+
+async function restartRuntimeUi(project, build) {
+  try {
+    const { jobId } = await api(`/api/projects/${encodeURIComponent(project.id)}/runtime/restart`, { method: 'POST', body: { buildId: build.id } });
+    const panel = $('#job-panel');
+    if (panel) panel.innerHTML = '<div class="job-panel"><div class="job-head"><strong>Перезапускаю локальный сайт…</strong><span class="badge">running</span></div><div class="job-log" id="job-log"></div></div>';
+    await pollJob(jobId, {
+      onLog: (job) => {
+        const log = $('#job-log');
+        if (log) log.innerHTML = job.log.slice(-30).map((l) => `<div><span class="t">${new Date(l.at).toLocaleTimeString('ru-RU')}</span>${esc(l.message)}</div>`).join('');
+      },
+      onDone: async () => { await loadRuntime(project, build); toast('Сайт перезапущен'); },
+    });
+  } catch (err) {
+    toast(err.message, true);
+    await loadRuntime(project, build);
+  }
+}
+
 function renderBuild(project) {
   const build = project.builds?.[0];
   const body = build ? `
     <div class="build-grid">
       <div>
         <div class="toolbar">
-          <div class="chip-row"><span class="badge ok">${esc(build.status)}</span><span class="badge">${fmtDate(build.created_at)}</span><span class="badge">sha256 ${esc((build.meta?.artifact_sha256 || '').slice(0, 10))}…</span></div>
-          <div class="chip-row">
-            <a class="btn btn-ghost btn-sm" href="/site/${esc(build.id)}/" target="_blank" rel="noreferrer">Открыть локальный сайт ↗</a>
-            <button class="btn btn-accent btn-sm" id="review-btn">Проверить соответствие →</button>
-          </div>
+          <div class="chip-row"><span class="badge ok">Рабочая папка готова</span><span class="badge">${fmtDate(build.created_at)}</span><span class="badge">sha256 ${esc((build.meta?.artifact_sha256 || '').slice(0, 10))}…</span></div>
+          <div class="chip-row"><button class="btn btn-ghost btn-sm" id="review-btn">Проверить соответствие →</button></div>
         </div>
+        <div id="runtime-panel"><div class="runtime-panel"><p class="hint">Проверяю локальный runtime…</p></div></div>
         <div id="job-panel"></div>
         <div class="panel panel-pad" style="margin-bottom:16px">
           <div class="kicker muted">Рабочая папка</div>
@@ -1299,20 +1452,20 @@ function renderBuild(project) {
       <aside class="panel panel-pad">
         <div class="kicker muted">Состав проекта</div>
         <div class="file-list" style="margin-top:8px">${[
-          'site/ — исходник закреплённой версии',
+          'site/ — утверждённый исходник и локальная демо-адаптация',
+          'site-reference/ — чистый Commerceplate для сверки',
           'docs/template-reference/TEMPLATE-LOCK.md',
           'docs/template-reference/screenshots/',
           'THIRD-PARTY-LICENSES/',
           'HANDOFF.md',
-          'client-data.example.json',
           'PROJECT.json',
-          'scripts/serve-site.sh',
         ].map(esc).join('<br>')}</div>
         <p class="hint" style="margin-top:12px">Изменения дизайна за пределами TEMPLATE-LOCK запрещены без нового визуального утверждения.</p>
       </aside>
     </div>` : emptyState('Проект ещё не создан', 'После утверждения шаблона создайте рабочую папку: исходник закреплённой версии, лицензии, TEMPLATE-LOCK, снимки и handoff.', `<a class="btn btn-accent" href="#/p/${esc(project.id)}/lock">К Template Lock</a>`);
   renderShell(project, 'build', body);
 
+  if (!build) return;
   $('#download-handoff')?.addEventListener('click', () => {
     const blob = new Blob([build.handoff_md || ''], { type: 'text/markdown' });
     const a = document.createElement('a');
@@ -1322,6 +1475,7 @@ function renderBuild(project) {
     URL.revokeObjectURL(a.href);
   });
   $('#review-btn')?.addEventListener('click', () => startReview(project, build.id));
+  loadRuntime(project, build);
 }
 
 /* ---------------- Review ---------------- */

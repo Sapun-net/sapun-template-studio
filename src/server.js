@@ -8,6 +8,7 @@ import {
   createProject, listProjects, getProject, updateProject, upsertCandidates, getCandidate,
   saveSelection, saveLock, saveBuild, getBuild, saveReview, createRun, appendRunLog, finishRun,
   getSelection, exportBundle, getDb, pruneCandidates, setCandidatePreview, updateCandidate,
+  getRuntime, listRuntimes, saveRuntime,
 } from './db.js';
 import { runSearch, ADAPTERS } from './search/index.js';
 import { captureCandidates } from './screenshots.js';
@@ -16,6 +17,7 @@ import { buildLockMarkdown } from './lock.js';
 import { buildWorkspace } from './builder.js';
 import { runFidelityReview } from './fidelity.js';
 import { serveDir } from './static-preview.js';
+import { describeRuntime, startRuntime, stopRuntime, restartRuntime, reconcileRuntimes, stopAllRuntimes } from './runtime.js';
 import {
   DATA_DIR, ROOT, PUBLIC_DIR, DOWNLOAD_DIR, downloadFile, ensureDir, id, nowIso, sha256File, logStep,
 } from './util.js';
@@ -300,6 +302,88 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
+      if (rest === '/runtime' && req.method === 'GET') {
+        const buildId = url.searchParams.get('buildId') || project.builds?.[0]?.id;
+        const build = buildId ? project.builds.find((b) => b.id === buildId) : project.builds?.[0];
+        if (!build) { json(res, 404, { error: 'У проекта ещё нет собранной рабочей папки' }); return; }
+        json(res, 200, { runtime: describeRuntime(build) });
+        return;
+      }
+
+      if (rest === '/runtime/authorize' && req.method === 'POST') {
+        const body = await readBody(req);
+        const buildId = String(body.buildId || project.builds?.[0]?.id || '');
+        const build = project.builds.find((b) => b.id === buildId);
+        if (!build) { json(res, 404, { error: 'Сборка не найдена' }); return; }
+        const descriptor = describeRuntime(build);
+        if (!descriptor.supported) { json(res, 409, { error: descriptor.reason, runtime: descriptor }); return; }
+        const runtime = saveRuntime({
+          projectId,
+          buildId: build.id,
+          stack: descriptor.stack,
+          status: 'READY',
+          authorizedAt: nowIso(),
+          logs: getRuntime(build.id)?.logs || [],
+        });
+        json(res, 200, { runtime: describeRuntime(build), saved: runtime });
+        return;
+      }
+
+      if (rest === '/runtime/start' && req.method === 'POST') {
+        const body = await readBody(req);
+        const buildId = String(body.buildId || project.builds?.[0]?.id || '');
+        const build = project.builds.find((b) => b.id === buildId);
+        if (!build) { json(res, 404, { error: 'Сборка не найдена' }); return; }
+        const descriptor = describeRuntime(build);
+        if (!descriptor.supported) { json(res, 409, { error: descriptor.reason, runtime: descriptor }); return; }
+        const existing = getRuntime(build.id);
+        if (!existing?.authorized_at && !body.authorized) {
+          json(res, 409, {
+            error: 'Нужно однократное разрешение на запуск зависимостей и скриптов выбранного шаблона.',
+            requiresAuthorization: true,
+            runtime: descriptor,
+          });
+          return;
+        }
+        const job = startJob('runtime', `Запуск локального сайта: ${project.name}`, async (log) => {
+          const runtime = await startRuntime(build, {
+            authorized: Boolean(body.authorized) || Boolean(existing?.authorized_at),
+            onLog: (entry) => log(entry.message),
+          });
+          log('runtime', runtime.status === 'RUNNING' ? `Сайт работает: ${runtime.url}` : `Статус: ${runtime.status}`);
+          return { runtime };
+        });
+        json(res, 202, { jobId: job.id });
+        return;
+      }
+
+      if (rest === '/runtime/stop' && req.method === 'POST') {
+        const body = await readBody(req);
+        const buildId = String(body.buildId || project.builds?.[0]?.id || '');
+        const build = project.builds.find((b) => b.id === buildId);
+        if (!build) { json(res, 404, { error: 'Сборка не найдена' }); return; }
+        const runtime = await stopRuntime(build);
+        json(res, 200, { runtime });
+        return;
+      }
+
+      if (rest === '/runtime/restart' && req.method === 'POST') {
+        const body = await readBody(req);
+        const buildId = String(body.buildId || project.builds?.[0]?.id || '');
+        const build = project.builds.find((b) => b.id === buildId);
+        if (!build) { json(res, 404, { error: 'Сборка не найдена' }); return; }
+        const descriptor = describeRuntime(build);
+        if (!descriptor.supported) { json(res, 409, { error: descriptor.reason, runtime: descriptor }); return; }
+        if (!getRuntime(build.id)?.authorized_at) { json(res, 409, { error: 'Сначала разрешите запуск проекта', requiresAuthorization: true, runtime: descriptor }); return; }
+        const job = startJob('runtime', `Перезапуск локального сайта: ${project.name}`, async (log) => {
+          const runtime = await restartRuntime(build, { onLog: (entry) => log(entry.message) });
+          log('runtime', runtime.status === 'RUNNING' ? `Сайт снова работает: ${runtime.url}` : `Статус: ${runtime.status}`);
+          return { runtime };
+        });
+        json(res, 202, { jobId: job.id });
+        return;
+      }
+
       if (rest === '/build' && req.method === 'POST') {
         const selection = getSelection(projectId);
         if (!selection) { json(res, 409, { error: 'Сначала утвердите шаблон' }); return; }
@@ -364,14 +448,25 @@ const server = http.createServer(async (req, res) => {
       const buildId = pathname.split('/')[2];
       const build = getBuild(buildId);
       if (!build?.meta?.site_dir) { json(res, 404, { error: 'Сборка не найдена' }); return; }
-      let entry = previewServers.get(buildId);
-      if (!entry) {
-        entry = await serveDir(build.meta.site_dir);
-        previewServers.set(buildId, entry);
+      const runtime = getRuntime(buildId);
+      if (runtime?.status === 'RUNNING' && runtime.url) {
+        const suffix = pathname.replace(new RegExp(`^/site/${buildId}`), '') || '/';
+        res.writeHead(302, { location: `${runtime.url}${suffix}${url.search}` });
+        res.end();
+        return;
       }
-      const suffix = pathname.replace(new RegExp(`^/site/${buildId}`), '') || '/';
-      res.writeHead(302, { location: `${entry.url}${suffix}${url.search}` });
-      res.end();
+      if (build.meta.static_root) {
+        let entry = previewServers.get(buildId);
+        if (!entry) {
+          entry = await serveDir(build.meta.site_dir);
+          previewServers.set(buildId, entry);
+        }
+        const suffix = pathname.replace(new RegExp(`^/site/${buildId}`), '') || '/';
+        res.writeHead(302, { location: `${entry.url}${suffix}${url.search}` });
+        res.end();
+        return;
+      }
+      json(res, 409, { error: 'Локальный сайт ещё не запущен. Нажмите «Запустить проект» на вкладке «Проект».' });
       return;
     }
 
@@ -399,7 +494,16 @@ const server = http.createServer(async (req, res) => {
 });
 
 getDb();
+reconcileRuntimes(listRuntimes()).catch((err) => console.error('[runtime reconcile]', err));
 server.listen(PORT, HOST, () => {
   console.log(`SAPUN Site Studio: http://${HOST}:${PORT}`);
   console.log(`Данные: ${path.join(ROOT, 'data')}`);
 });
+
+async function shutdown() {
+  try { await stopAllRuntimes(); } catch { /* best effort */ }
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 3000).unref();
+}
+process.once('SIGTERM', shutdown);
+process.once('SIGINT', shutdown);

@@ -14,6 +14,7 @@ const { classifyLicense } = await import('../src/search/adapters/github.js');
 const { describeCandidatePreview, isStaticStack } = await import('../src/preview.js');
 const { runSearch } = await import('../src/search/index.js');
 const { extractArchive } = await import('../src/archive.js');
+const { detectStack } = await import('../src/runtime.js');
 
 const BRIEF = 'Нужен современный сайт магазина бытовой техники в Батуми. Каталог, поиск, фильтры, карточки, корзина, русский, английский и грузинский языки.';
 
@@ -144,6 +145,30 @@ test('search: ошибка одного источника не роняет о�
   assert.equal(result.sources.working.status, 'ok');
   assert.equal(result.candidates.length, 1);
   assert.equal(result.candidates[0].name, 'Free ecommerce shop');
+});
+
+test('runtime: адаптеры распознают поддерживаемые стеки и честно отклоняют неизвестный', () => {
+  const make = (name, files) => {
+    const dir = fs.mkdtempSync(path.join(tmp, `stack-${name}-`));
+    for (const [file, content] of Object.entries(files)) fs.writeFileSync(path.join(dir, file), content);
+    return dir;
+  };
+  const next = make('next', { 'package.json': JSON.stringify({ dependencies: { next: '16.0.0' } }), 'package-lock.json': '{}' });
+  assert.equal(detectStack(next).id, 'next');
+  assert.equal(detectStack(next).install[0], 'ci');
+
+  const vite = make('vite', { 'package.json': JSON.stringify({ devDependencies: { vite: '7.0.0' } }) });
+  assert.equal(detectStack(vite).id, 'vite');
+  assert.equal(detectStack(vite).install[0], 'install');
+
+  const staticDir = make('static', { 'index.html': '<!doctype html><title>Demo</title>' });
+  assert.equal(detectStack(staticDir).id, 'static');
+
+  const unknown = make('unknown', { 'package.json': JSON.stringify({ scripts: { start: 'node index.js' } }) });
+  const detected = detectStack(unknown);
+  assert.equal(detected.supported, false);
+  assert.match(detected.reason, /поддерживаемого|адаптер/i);
+  assert.equal(detectStack(path.join(tmp, 'missing')).supported, false);
 });
 
 test('cleanup', () => {

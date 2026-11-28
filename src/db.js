@@ -100,8 +100,28 @@ CREATE TABLE IF NOT EXISTS search_runs (
   started_at TEXT NOT NULL,
   finished_at TEXT DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS runtimes (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  build_id TEXT NOT NULL REFERENCES builds(id) ON DELETE CASCADE,
+  stack TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'READY',
+  pid INTEGER NOT NULL DEFAULT 0,
+  port INTEGER NOT NULL DEFAULT 0,
+  url TEXT NOT NULL DEFAULT '',
+  authorized_at TEXT NOT NULL DEFAULT '',
+  install_hash TEXT NOT NULL DEFAULT '',
+  installed_at TEXT NOT NULL DEFAULT '',
+  started_at TEXT NOT NULL DEFAULT '',
+  stopped_at TEXT NOT NULL DEFAULT '',
+  error TEXT NOT NULL DEFAULT '',
+  log_json TEXT NOT NULL DEFAULT '[]',
+  updated_at TEXT NOT NULL,
+  UNIQUE(build_id)
+);
 CREATE INDEX IF NOT EXISTS idx_candidates_project ON candidates(project_id);
 CREATE INDEX IF NOT EXISTS idx_screenshots_candidate ON screenshots(candidate_id);
+CREATE INDEX IF NOT EXISTS idx_runtimes_project ON runtimes(project_id);
 `;
 
 export function getDb() {
@@ -321,7 +341,9 @@ export function getScreenshots(candidateId) {
 
 export function saveSelection({ projectId, candidateId, pinnedCommit, versionPin, license, licenseUrl, screenshotManifest, allowed, notes }) {
   const d = getDb();
-  d.prepare('DELETE FROM selections WHERE project_id = ?').run(projectId);
+  // Keep earlier approvals: a build may reference the previous selection via
+  // builds.selection_id. The latest row is the active owner decision, while
+  // the old selection and TEMPLATE-LOCK remain auditable.
   const sid = id('sel');
   d.prepare(`INSERT INTO selections (id,project_id,candidate_id,pinned_commit,version_pin,license,license_url,screenshot_manifest_json,allowed_json,notes,approved_at)
     VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
@@ -376,6 +398,65 @@ export function getBuild(buildId) {
 export function getBuilds(projectId) {
   return getDb().prepare('SELECT * FROM builds WHERE project_id = ? ORDER BY created_at DESC').all(projectId)
     .map((r) => ({ ...plain(r), meta: parseJson(r.meta_json, {}) }));
+}
+
+export function hydrateRuntime(row) {
+  if (!row) return null;
+  const runtime = plain(row);
+  runtime.logs = parseJson(runtime.log_json, []);
+  delete runtime.log_json;
+  return runtime;
+}
+
+export function getRuntime(buildId) {
+  const row = getDb().prepare('SELECT * FROM runtimes WHERE build_id = ?').get(buildId);
+  return hydrateRuntime(row);
+}
+
+export function getRuntimeForProject(projectId, buildId = '') {
+  const d = getDb();
+  const row = buildId
+    ? d.prepare('SELECT * FROM runtimes WHERE project_id = ? AND build_id = ?').get(projectId, buildId)
+    : d.prepare('SELECT * FROM runtimes WHERE project_id = ? ORDER BY updated_at DESC LIMIT 1').get(projectId);
+  return hydrateRuntime(row);
+}
+
+export function listRuntimes() {
+  return getDb().prepare('SELECT * FROM runtimes ORDER BY updated_at DESC').all().map(hydrateRuntime);
+}
+
+export function saveRuntime({ projectId, buildId, stack = '', status = 'READY', pid = 0, port = 0, url = '', authorizedAt = '', installHash = '', installedAt = '', startedAt = '', stoppedAt = '', error = '', logs = [] }) {
+  const d = getDb();
+  const existing = d.prepare('SELECT id, authorized_at FROM runtimes WHERE build_id = ?').get(buildId);
+  const rid = existing?.id || id('run');
+  const auth = authorizedAt || existing?.authorized_at || '';
+  d.prepare(`INSERT INTO runtimes
+    (id,project_id,build_id,stack,status,pid,port,url,authorized_at,install_hash,installed_at,started_at,stopped_at,error,log_json,updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(build_id) DO UPDATE SET
+      project_id=excluded.project_id, stack=excluded.stack, status=excluded.status, pid=excluded.pid,
+      port=excluded.port, url=excluded.url, authorized_at=excluded.authorized_at, install_hash=excluded.install_hash,
+      installed_at=excluded.installed_at, started_at=excluded.started_at, stopped_at=excluded.stopped_at,
+      error=excluded.error, log_json=excluded.log_json, updated_at=excluded.updated_at`)
+    .run(rid, projectId, buildId, stack, status, Number(pid) || 0, Number(port) || 0, url, auth, installHash, installedAt, startedAt, stoppedAt, error, JSON.stringify(logs.slice(-300)), nowIso());
+  return getRuntime(buildId);
+}
+
+export function updateRuntime(buildId, fields = {}) {
+  const allowed = ['stack', 'status', 'pid', 'port', 'url', 'authorized_at', 'install_hash', 'installed_at', 'started_at', 'stopped_at', 'error', 'log_json'];
+  const d = getDb();
+  const sets = [];
+  const vals = [];
+  for (const [key, value] of Object.entries(fields)) {
+    if (!allowed.includes(key)) continue;
+    sets.push(`${key} = ?`);
+    vals.push(key === 'log_json' && Array.isArray(value) ? JSON.stringify(value.slice(-300)) : (key === 'pid' || key === 'port' ? Number(value) || 0 : value));
+  }
+  if (!sets.length) return getRuntime(buildId);
+  sets.push('updated_at = ?');
+  vals.push(nowIso(), buildId);
+  d.prepare(`UPDATE runtimes SET ${sets.join(', ')} WHERE build_id = ?`).run(...vals);
+  return getRuntime(buildId);
 }
 
 export function saveReview({ projectId, buildId, status, report }) {

@@ -374,6 +374,19 @@ body.viewer-open { overflow: hidden; }
 .doc blockquote { margin: 12px 0; padding: 8px 14px; border-left: 3px solid var(--accent); color: var(--muted); background: #faf5ea; }
 .doc hr { border: 0; border-top: 1px solid var(--line); margin: 18px 0; }
 .build-grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 20px; align-items: start; }
+.runtime-panel { margin: 0 0 16px; padding: 18px 20px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--panel); }
+.runtime-hero { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; }
+.runtime-hero h2 { font-size: 25px; margin: 3px 0 6px; }
+.runtime-message { margin: 0; color: var(--ink-soft); font-size: 13px; line-height: 1.5; max-width: 640px; }
+.runtime-url { margin: 9px 0 0; font-family: var(--mono); font-size: 12px; word-break: break-all; }
+.runtime-actions { justify-content: flex-end; align-items: center; }
+.runtime-error { margin: 12px 0 0; padding: 9px 11px; border-left: 3px solid var(--danger); background: #fdf0ec; color: #7d2f24; font-size: 12.5px; }
+.runtime-logs { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px; }
+.runtime-logs summary { cursor: pointer; font-family: var(--mono); font-size: 10px; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); }
+.runtime-logs pre { max-height: 220px; overflow: auto; margin: 9px 0 0; padding: 10px 12px; border-radius: 7px; background: #171512; color: #e8e0d3; font-family: var(--mono); font-size: 10px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; }
+.runtime-logs .t { color: #a7a095; margin-right: 7px; }
+.runtime-consent { width: min(780px, 94vw); }
+
 .file-list { font-family: var(--mono); font-size: 11px; line-height: 1.75; color: var(--ink-soft); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; max-height: 360px; overflow: auto; }
 .review-hero { display: flex; align-items: center; gap: 18px; padding: 18px 20px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); margin-bottom: 18px; flex-wrap: wrap; }
 .review-status { font-family: var(--serif); font-size: 38px; line-height: 1; letter-spacing: -0.02em; }
@@ -420,6 +433,8 @@ body.viewer-open { overflow: hidden; }
   .doc { padding: 20px 16px; }
   .doc pre { max-width: 100%; }
   .build-grid, .brief-grid { grid-template-columns: minmax(0, 1fr); }
+  .runtime-hero { flex-direction: column; gap: 12px; }
+  .runtime-actions { justify-content: flex-start; }
   .approved-banner { flex-direction: column; align-items: flex-start; }
   .selection-modal { grid-template-columns: minmax(0, 1fr); max-height: calc(100dvh - 24px); }
   .selection-preview { max-height: 240px; min-height: 0; }
