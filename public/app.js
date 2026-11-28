@@ -1365,7 +1365,7 @@ function openRuntimeConsent(project, build, runtime) {
     <div class="modal-head"><div><div class="kicker">Однократное разрешение</div><h2 id="runtime-consent-title">Разрешить запуск проекта?</h2></div><button class="modal-close" data-runtime-consent-close aria-label="Закрыть">×</button></div>
     <div class="modal-body">
       <p>Студия установит зависимости из <code>package.json</code> и запустит dev-сервер выбранного шаблона в его рабочей папке. Это сторонний код; он не получает переменные SAPUN, SSH/GitHub/Gmail-токены и доступ к production.</p>
-      <p class="hint">На macOS полноценная системная песочница для Node-процессов недоступна. Разрешение действует только для сборки <code>${esc(build.id)}</code>; его можно отозвать, остановив проект.</p>
+      <p class="hint">На macOS полноценная системная песочница для Node-процессов недоступна. Разрешение сохраняется только для сборки <code>${esc(build.id)}</code> и не передаётся другим проектам; оно не отзывается автоматически при остановке.</p>
       <p class="hint">Стек: <strong>${esc(runtime.stackLabel)}</strong> · рабочая папка: <code>${esc(runtime.runtimeDir || build.workspace_path)}</code></p>
       <div class="chip-row" style="margin-top:18px"><button class="btn btn-accent" id="runtime-consent-run">Разрешить и запустить</button><button class="btn btn-ghost" id="runtime-consent-cancel">Отмена</button></div>
     </div>
