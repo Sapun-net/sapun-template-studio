@@ -465,6 +465,10 @@ body.viewer-open { overflow: hidden; }
   gap: 18px;
   align-items: start;
 }
+.agent-layout { grid-template-columns: minmax(0, 1fr); }
+#agent-task-text { min-height: 230px; resize: vertical; }
+.agent-history-details { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--line); }
+.agent-history-details > summary { cursor: pointer; color: var(--muted); font-size: .8rem; }
 .memory-title { margin: 8px 0 8px; font-size: clamp(1.25rem, 2vw, 1.75rem); letter-spacing: -.025em; }
 .file-list { font-family: var(--mono); font-size: .78rem; line-height: 1.9; color: var(--muted); overflow-wrap: anywhere; }
 .memory-file { border-top: 1px solid var(--line); margin-top: 14px; }
