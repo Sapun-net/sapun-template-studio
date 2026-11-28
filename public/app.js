@@ -329,7 +329,7 @@ function renderShell(project, view, body) {
         <p class="lede">${esc(project.brief?.summary || project.brief_text)}</p>
       </div>
       <div class="head-actions">
-        ${project.selection ? `<span class="badge accent">Утверждён: ${esc(project.selection.candidate?.name || '')}</span>` : '<span class="badge warn">Шаблон не утверждён</span>'}
+        ${project.selection ? `<span class="badge accent">Выбран и утверждён: ${esc(project.selection.candidate?.name || '')}</span>` : '<span class="badge warn">Шаблон не утверждён</span>'}
         <a class="btn btn-ghost btn-sm" href="/api/projects/${esc(project.id)}/export">Экспорт JSON</a>
       </div>
     </header>
@@ -474,6 +474,14 @@ function renderTemplates(project) {
   }
   const sources = [...new Set(allCands.map((c) => c.source))];
   const body = `
+    ${project.selection ? `<div class="approved-banner">
+      <div>
+        <div class="kicker">Решение владельца зафиксировано</div>
+        <h2>Выбран и утверждён: ${esc(project.selection.candidate?.name || '')}</h2>
+        <p>Версия, лицензия и снимки записаны в <code>TEMPLATE-LOCK.md</code>. Следующий этап — подготовить рабочую папку проекта.</p>
+      </div>
+      <a class="btn btn-accent" href="#/p/${esc(project.id)}/lock">Подготовить проект →</a>
+    </div>` : ''}
     <div class="toolbar">
       <div class="chip-row">
         <span class="badge ok">${readyAll.length} можно смотреть</span>
@@ -559,6 +567,13 @@ function renderTemplates(project) {
       openDetail(project, el.dataset.prepare);
     });
   });
+  document.querySelectorAll('[data-select]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const candidate = project.candidates.find((x) => x.id === el.dataset.select);
+      if (candidate) openSelectionConfirm(project, candidate);
+    });
+  });
   document.querySelectorAll('[data-viewer-open]').forEach((b) => {
     b.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -579,6 +594,7 @@ function cardHtml(c, { ready = false } = {}) {
   const p = previewOf(c);
   const shot = shotFor(c, 'home', 1440) || shotFor(c, 'home', 390);
   const selected = S.compare.includes(c.id);
+  const approved = S.project?.selection?.candidate_id === c.id;
   const shortlist = isShortlist(c);
   const site = p.site_url;
   const source = sourceUrl(c);
@@ -612,6 +628,9 @@ function cardHtml(c, { ready = false } = {}) {
           ${c.stars ? `<span class="badge">★ ${c.stars}</span>` : ''}
         </div>
         ${ready ? '' : `<p class="tcard-state">${esc(p.reason)}</p>`}
+        ${ready ? (approved
+          ? `<div class="tcard-approved"><span class="badge accent">Выбран и утверждён</span><a class="btn btn-accent btn-sm" href="#/p/${esc(S.project.id)}/lock">Подготовить проект →</a></div>`
+          : `<button class="btn btn-select" data-select="${esc(c.id)}">Выбрать этот шаблон</button>`) : ''}
         <div class="tcard-actions">
           ${ready ? `<button class="btn btn-accent btn-sm" data-viewer-open="${esc(c.id)}">Смотреть дизайн</button>` : `<button class="btn btn-accent btn-sm" data-prepare="${esc(c.id)}">Подготовить просмотр</button>`}
           ${site ? `<a class="btn btn-ghost btn-sm" href="${esc(site)}" target="_blank" rel="noreferrer">${esc(p.site_label)} ↗</a>` : ''}
@@ -797,32 +816,78 @@ function renderDetailShot(c) {
   }
 }
 
-function openApprove(project, c) {
-  const box = $('#approve-box');
-  if (!box) return;
-  box.innerHTML = `<div class="approve-box">
-    <h4>Утверждение дизайна</h4>
-    <p class="hint">Фиксируется шаблон, конкретная версия (commit или sha256 архива), лицензия и снимки. После этого интегратор работает только в рамках TEMPLATE-LOCK.</p>
-    <div class="field"><label>Комментарий к решению (необязательно)</label><textarea class="textarea" id="approve-notes" placeholder="Например: выбрано за сильную сетку каталога и мобильную навигацию"></textarea></div>
-    <div class="chip-row"><button class="btn btn-accent" id="confirm-approve">Зафиксировать выбор</button><button class="btn btn-ghost" id="cancel-approve">Отмена</button></div>
+function openSelectionConfirm(project, c, { fromViewer = false } = {}) {
+  const p = previewOf(c);
+  if (!p.ready) {
+    toast('Сначала подготовьте реальные снимки главной 1440 и 390', true);
+    return;
+  }
+  const shot = shotFor(c, 'home', 1440) || shotFor(c, 'home', 390);
+  const original = p.site_url
+    ? { url: p.site_url, label: p.site_label }
+    : (c.repo_url ? { url: c.repo_url, label: 'Исходный код' } : null);
+  const root = $('#modal-root');
+  if (!root) return;
+  closeModal();
+  root.innerHTML = `<div class="modal-backdrop selection-backdrop ${fromViewer ? 'is-over-viewer' : ''}">
+    <div class="selection-modal" role="dialog" aria-modal="true" aria-labelledby="selection-title">
+      <button class="modal-close selection-close" data-close-selection aria-label="Закрыть">×</button>
+      <div class="selection-preview">
+        ${shot ? `<img src="${mediaUrl(shot.path)}" alt="${esc(c.name)} — выбранный шаблон">` : '<div class="shot-empty">Нет реального снимка</div>'}
+      </div>
+      <div class="selection-content">
+        <div class="kicker">Решение владельца</div>
+        <h2 id="selection-title">Выбрать этот шаблон?</h2>
+        <p class="selection-name">${esc(c.name)}</p>
+        <p class="hint">После подтверждения будет зафиксирован выбранный шаблон, его версия, лицензия и снимки; студия создаст <code>TEMPLATE-LOCK.md</code>. Это ручное решение, его можно изменить только новым подтверждением.</p>
+        <div class="chip-row" style="margin:14px 0">
+          ${licenseBadge(c)}
+          <span class="badge">${p.captured_shots} снимков · ${p.captured_count} стр.</span>
+          ${isShortlist(c) ? '<span class="badge accent">Финалист KTM</span>' : ''}
+        </div>
+        ${original ? `<a class="btn btn-ghost btn-sm" href="${esc(original.url)}" target="_blank" rel="noreferrer">${esc(original.label)} ↗</a>` : ''}
+        ${sourceUrl(c) && sourceUrl(c) !== p.site_url ? `<a class="btn btn-ghost btn-sm" href="${esc(sourceUrl(c))}" target="_blank" rel="noreferrer">Исходный код ↗</a>` : ''}
+        <div class="field" style="margin-top:16px"><label>Комментарий к решению (необязательно)</label><textarea class="textarea" id="approve-notes" placeholder="Например: выбрано за сильную сетку каталога и мобильную навигацию"></textarea></div>
+        <div class="selection-actions">
+          <button class="btn btn-accent" id="confirm-approve">Подтвердить выбор</button>
+          <button class="btn btn-ghost" id="cancel-approve">Отмена</button>
+        </div>
+      </div>
+    </div>
   </div>`;
-  $('#cancel-approve').onclick = () => { box.innerHTML = ''; };
-  $('#confirm-approve').onclick = async () => {
-    const btn = $('#confirm-approve');
+  const close = () => closeModal();
+  root.querySelectorAll('[data-close-selection], #cancel-approve').forEach((b) => b.addEventListener('click', close));
+  root.querySelector('#confirm-approve').onclick = async () => {
+    const btn = root.querySelector('#confirm-approve');
     btn.disabled = true; btn.textContent = 'Фиксирую версию…';
     try {
-      const data = await api(`/api/projects/${project.id}/approve`, { method: 'POST', body: { candidateId: c.id, notes: $('#approve-notes').value } });
+      const data = await api(`/api/projects/${project.id}/approve`, {
+        method: 'POST',
+        body: { candidateId: c.id, notes: root.querySelector('#approve-notes').value },
+      });
       S.project = data.project;
-      S.projects = S.projects.map((p) => p.id === project.id ? { ...p, status: data.project.status } : p);
+      S.projects = S.projects.map((x) => x.id === project.id ? { ...x, status: data.project.status } : x);
       closeModal();
-      toast('Шаблон утверждён и зафиксирован');
+      if (S.viewer) {
+        S.viewer = null;
+        document.body.classList.remove('viewer-open');
+        $('#viewer-root').innerHTML = '';
+        document.removeEventListener('keydown', viewerKeys);
+      }
       renderNav();
+      toast(`Выбран и утверждён: ${c.name}`);
       location.hash = `#/p/${project.id}/lock`;
     } catch (err) {
       toast(err.message, true);
-      btn.disabled = false; btn.textContent = 'Зафиксировать выбор';
+      btn.disabled = false;
+      btn.textContent = 'Подтвердить выбор';
     }
   };
+  document.addEventListener('keydown', escClose);
+}
+
+function openApprove(project, c) {
+  openSelectionConfirm(project, c);
 }
 
 function closeModal() {
@@ -1039,6 +1104,7 @@ function closeViewer(project) {
 
 function viewerKeys(e) {
   if (!S.viewer) return;
+  if ($('#modal-root')?.querySelector('.selection-modal')) return;
   if (e.key === 'Escape') {
     e.preventDefault();
     closeViewer(S.project);
@@ -1060,6 +1126,7 @@ function renderViewer(project) {
   if (!root || !v) return;
   const c = viewerCandidate(project);
   if (!c) { closeViewer(project); return; }
+  const selected = S.project?.selection?.candidate_id === c.id;
   const available = capturedPages(c, v.width);
   if (available.length && !available.includes(v.page)) v.page = available.includes('home') ? 'home' : available[0];
   const shot = shotFor(c, v.page, v.width);
@@ -1077,9 +1144,10 @@ function renderViewer(project) {
       <div class="viewer-head-main">
         <div class="viewer-kicker">${esc(c.source)} · ${esc(c.license)} · ${v.index + 1} / ${v.ids.length}</div>
         <h2>${esc(c.name)}</h2>
-        <div class="viewer-caption">${esc(pageLabel)} · ${v.width} px · ${v.zoom === 'actual' ? '100%' : 'по ширине'}</div>
+        <div class="viewer-caption">${esc(pageLabel)} · ${v.width} px · ${v.zoom === 'actual' ? '100%' : 'по ширине'}${selected ? ' · выбран и утверждён' : ''}</div>
       </div>
       <div class="viewer-head-actions">
+        ${selected ? `<button class="btn btn-accent btn-sm" data-viewer-build>Подготовить проект →</button>` : `<button class="btn btn-accent btn-sm" data-viewer-select="${esc(c.id)}">Выбрать этот шаблон</button>`}
         ${demo ? `<a class="btn btn-ghost btn-sm viewer-demo" href="${esc(demo.url)}" target="_blank" rel="noreferrer">${esc(demo.label)}</a>` : ''}
         <button class="btn btn-accent btn-sm viewer-close" data-viewer-close title="Закрыть просмотр (Esc)">Назад к сравнению ×</button>
       </div>
@@ -1115,6 +1183,11 @@ function renderViewer(project) {
   root.querySelector('[data-viewer-close]').onclick = () => closeViewer(project);
   root.querySelector('[data-viewer-prev]').onclick = () => viewerStep(project, -1);
   root.querySelector('[data-viewer-next]').onclick = () => viewerStep(project, 1);
+  root.querySelector('[data-viewer-select]')?.addEventListener('click', () => openSelectionConfirm(project, c, { fromViewer: true }));
+  root.querySelector('[data-viewer-build]')?.addEventListener('click', () => {
+    closeViewer(project);
+    location.hash = `#/p/${project.id}/lock`;
+  });
   root.querySelectorAll('[data-viewer-page]').forEach((b) => b.addEventListener('click', () => {
     S.viewer.page = b.dataset.viewerPage;
     S.compareView.page = S.viewer.page;
@@ -1158,10 +1231,10 @@ function renderLock(project) {
   const lock = project.lock;
   const body = lock ? `
     <div class="toolbar">
-      <div class="chip-row"><span class="badge ok">Контракт создан</span><span class="badge">${fmtDate(lock.created_at)}</span></div>
+      <div class="chip-row"><span class="badge accent">Выбран и утверждён: ${esc(project.selection?.candidate?.name || '')}</span><span class="badge ok">TEMPLATE-LOCK создан</span><span class="badge">${fmtDate(lock.created_at)}</span></div>
       <div class="chip-row">
         <button class="btn btn-ghost btn-sm" id="download-lock">Скачать .md</button>
-        <button class="btn btn-accent btn-sm" id="build-btn">Создать проект интегратора →</button>
+        <button class="btn btn-accent btn-sm" id="build-btn">Подготовить проект →</button>
       </div>
     </div>
     <div id="job-panel"></div>
