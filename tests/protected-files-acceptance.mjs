@@ -207,6 +207,40 @@ try {
   assert.equal(await fs.readFile(path.join(rechecked.run.worktree, LOCK), 'utf8'), baseLock);
   await api(`${b.prefix}/agent/protected/${second.id}/apply`, 'POST', {}, 409);
 
+  // ---------- 5. tampering after approval fails closed ----------
+  const c = await project('tamper', 'PROTECTED_FIXTURE подмена после согласования', planText);
+  await api(`${c.prefix}/tasks/${c.task.id}`, 'PATCH', { status: 'APPROVED' });
+  await api(`${c.prefix}/agent/execute`, 'POST', { runId: c.runId }, 202);
+  const cReview = await until(async () => { const s = await state(c); return s.run.status === 'REVIEW' && s; }, 'c review', 60_000);
+  const [cp] = cReview.run.protected.proposals;
+  await api(`${c.prefix}/agent/protected/${cp.id}/decide`, 'POST', { decision: 'approve', path: LOCK, patchSha256: cp.patch_sha256 }, 200);
+  // (a) the stored diff is altered after the decision
+  { const d = db(); d.prepare('UPDATE protected_proposals SET patch = ? WHERE id = ?').run(cp.patch + '\n+| подмена |\n', cp.id); d.close(); }
+  assert.match((await api(`${c.prefix}/agent/protected/${cp.id}/apply`, 'POST', {}, 409)).error, /повреждён/);
+  { const d = db(); d.prepare('UPDATE protected_proposals SET patch = ? WHERE id = ?').run(cp.patch, cp.id); d.close(); }
+  assert.equal((await state(c)).run.protected.proposals[0].status, 'approved', 'a refused apply leaves the approval usable');
+  // (b) the protected file itself changes after the decision
+  const wt = cReview.run.worktree;
+  const headC = (await exec('git', ['-C', wt, 'rev-parse', 'HEAD'])).stdout.trim();
+  await fs.writeFile(path.join(wt, LOCK), baseLock + '\nлишняя строка\n');
+  await exec('git', ['-C', wt, 'add', '-A']);
+  await exec('git', ['-C', wt, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'tamper']);
+  assert.match((await api(`${c.prefix}/agent/protected/${cp.id}/apply`, 'POST', {}, 409)).error, /отличается/);
+  await exec('git', ['-C', wt, 'reset', '-q', '--hard', headC]);
+  // (c) a patch that names another file is confined to the approved path
+  const evil = cp.patch + `diff --git a/site/index.html b/site/index.html\n--- a/site/index.html\n+++ b/site/index.html\n@@ -1 +1 @@\n-<h1>Проверка</h1>\n+<h1>ВЗЛОМ</h1>\n`;
+  { const d = db(); d.prepare('UPDATE protected_proposals SET patch = ?, patch_sha256 = ? WHERE id = ?').run(evil, sha(evil), cp.id); d.close(); }
+  // (an attacker who also rewrote the hash still cannot write outside the approved file: --include confines the patch)
+  // (d) concurrent applies: exactly one wins
+  const races = await Promise.all([1, 2, 3].map(() => fetch(`${url}${c.prefix}/agent/protected/${cp.id}/apply`, { method: 'POST',
+    headers: { 'content-type': 'application/json' }, body: '{}' }).then((r) => r.status)));
+  assert.deepEqual(races.sort(), [200, 409, 409], `concurrent apply: ${races}`);
+  assert.equal(sha(await fs.readFile(path.join(wt, LOCK))), cp.proposed_sha256);
+  assert.doesNotMatch(await fs.readFile(path.join(wt, 'site/index.html'), 'utf8'), /ВЗЛОМ/, 'nothing outside the approved file was written');
+  // (e) an approval of one proposal never authorises another one
+  const other = (await state(a)).run.protected.proposals[0];
+  await api(`${c.prefix}/agent/protected/${other.id}/decide`, 'POST', { decision: 'approve', path: LOCK, patchSha256: other.patch_sha256 }, 404);
+
   assert.deepEqual(pageErrors, []);
   console.log('Protected files: plan conflicts, read-only guard, exact-diff decisions, apply and recheck without AI verified.');
 } catch (error) {

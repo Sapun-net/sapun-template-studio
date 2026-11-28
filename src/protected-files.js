@@ -200,33 +200,42 @@ export function decideProposal(proposalId, { decision, patchSha256, path: file, 
  * result differs from the approved content.
  */
 export async function applyProposal(proposalId, worktree) {
+  const db = getDb();
   const proposal = getProposal(proposalId);
   if (!proposal) throw Object.assign(new Error('Предложение не найдено.'), { status: 404 });
   if (proposal.status !== 'approved') throw Object.assign(new Error('Применять можно только одобренное предложение.'), { status: 409 });
-  if (sha256(proposal.patch) !== proposal.patch_sha256) throw Object.assign(new Error('Сохранённый diff повреждён.'), { status: 409 });
-  const current = await git(worktree, ['show', `HEAD:${proposal.path}`], { allowFailure: true });
-  const currentHash = current === null ? '' : sha256(current);
-  if (currentHash !== proposal.base_sha256) {
-    throw Object.assign(new Error('Файл в worktree уже отличается от версии, к которой относилось решение владельца.'), { status: 409 });
-  }
+  if (sha256(proposal.patch) !== proposal.patch_sha256) throw Object.assign(new Error('Сохранённый diff повреждён: хеш не совпадает с тем, что видел владелец.'), { status: 409 });
+  // Atomic claim: concurrent apply requests cannot both proceed.
+  const claimed = db.prepare("UPDATE protected_proposals SET status = 'applying' WHERE id = ? AND status = 'approved'").run(proposal.id).changes;
+  if (!claimed) throw Object.assign(new Error('Применение уже выполняется или завершено.'), { status: 409 });
   const tmp = path.join(os.tmpdir(), `studio-protected-${proposal.id}.patch`);
-  await fsp.writeFile(tmp, proposal.patch);
+  let ok = false;
   try {
-    await git(worktree, ['apply', '--check', tmp]);
-    await git(worktree, ['apply', tmp]);
+    const current = await git(worktree, ['show', `HEAD:${proposal.path}`], { allowFailure: true });
+    if ((current === null ? '' : sha256(current)) !== proposal.base_sha256) {
+      throw Object.assign(new Error('Файл в worktree уже отличается от версии, к которой относилось решение владельца.'), { status: 409 });
+    }
+    await fsp.writeFile(tmp, proposal.patch);
+    // `--include` confines the patch to the approved file even if its text names other paths.
+    await git(worktree, ['apply', '--check', `--include=${proposal.path}`, tmp]);
+    await git(worktree, ['apply', `--include=${proposal.path}`, tmp]);
     const written = await fsp.readFile(path.join(worktree, proposal.path)).catch(() => null);
-    if ((written === null ? '' : sha256(written)) !== proposal.proposed_sha256) {
-      await git(worktree, ['checkout', 'HEAD', '--', proposal.path], { allowFailure: true });
+    const dirty = (await git(worktree, ['status', '--porcelain'])).split('\n').filter(Boolean).map((line) => line.slice(3));
+    if ((written === null ? '' : sha256(written)) !== proposal.proposed_sha256 || dirty.some((file) => file !== proposal.path)) {
+      await git(worktree, ['checkout', 'HEAD', '--', '.'], { allowFailure: true });
       throw Object.assign(new Error('Результат применения не совпал с одобренным содержимым. Файл возвращён.'), { status: 409 });
     }
     await git(worktree, ['add', '--', proposal.path]);
     await git(worktree, ['-c', 'user.name=SAPUN Site Studio', '-c', 'user.email=studio@localhost', 'commit', '-m',
       `studio: owner-approved change to ${proposal.path} (${proposal.id})`]);
     const commit = (await git(worktree, ['rev-parse', 'HEAD'])).trim();
-    const db = getDb();
     db.prepare("UPDATE protected_proposals SET status = 'applied', applied_commit = ? WHERE id = ?").run(commit, proposal.id);
     db.prepare('INSERT INTO protected_decisions (id,proposal_id,decision,note,patch_sha256,at) VALUES (?,?,?,?,?,?)')
       .run(id('dec'), proposal.id, 'applied', `Применено отдельным коммитом ${commit.slice(0, 12)}.`, proposal.patch_sha256, nowIso());
+    ok = true;
     return { commit, proposal: getProposal(proposal.id) };
-  } finally { await fsp.rm(tmp, { force: true }); }
+  } finally {
+    if (!ok) db.prepare("UPDATE protected_proposals SET status = 'approved' WHERE id = ? AND status = 'applying'").run(proposal.id);
+    await fsp.rm(tmp, { force: true });
+  }
 }
