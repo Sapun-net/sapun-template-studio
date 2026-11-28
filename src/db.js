@@ -193,6 +193,38 @@ CREATE TABLE IF NOT EXISTS agent_runs (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS agent_attempts (
+  id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL REFERENCES agent_runs(id) ON DELETE CASCADE,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  task_id TEXT NOT NULL,
+  worktree_key TEXT NOT NULL DEFAULT '',
+  phase TEXT NOT NULL,
+  activity TEXT NOT NULL,
+  started_at TEXT NOT NULL,
+  worker_seen_at TEXT NOT NULL,
+  agent_seen_at TEXT NOT NULL DEFAULT '',
+  stop_requested_at TEXT NOT NULL DEFAULT '',
+  finished_at TEXT NOT NULL DEFAULT '',
+  ownership_released INTEGER NOT NULL DEFAULT 0,
+  outcome TEXT NOT NULL DEFAULT '',
+  error TEXT NOT NULL DEFAULT '',
+  metrics_json TEXT NOT NULL DEFAULT '{}'
+);
+CREATE UNIQUE INDEX IF NOT EXISTS agent_attempt_task_owner
+  ON agent_attempts(task_id) WHERE ownership_released = 0;
+CREATE UNIQUE INDEX IF NOT EXISTS agent_attempt_worktree_owner
+  ON agent_attempts(worktree_key) WHERE ownership_released = 0 AND worktree_key != '';
+CREATE INDEX IF NOT EXISTS agent_attempt_run_history ON agent_attempts(run_id, started_at);
+CREATE TABLE IF NOT EXISTS agent_events (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  attempt_id TEXT NOT NULL REFERENCES agent_attempts(id) ON DELETE CASCADE,
+  at TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  message TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS agent_event_attempt_order ON agent_events(attempt_id, seq);
+
 CREATE TABLE IF NOT EXISTS agent_capabilities (
   runner TEXT PRIMARY KEY,
   payload_json TEXT NOT NULL DEFAULT '{}',
@@ -228,6 +260,7 @@ export function getDb() {
     db = new DatabaseSync(path.join(DATA_DIR, 'studio.db'));
     db.exec('PRAGMA journal_mode = WAL;');
     db.exec('PRAGMA foreign_keys = ON;');
+    db.exec('PRAGMA busy_timeout = 5000;');
     db.exec(SCHEMA);
     for (const sql of [
       "ALTER TABLE project_tasks ADD COLUMN accepted_at TEXT NOT NULL DEFAULT ''",

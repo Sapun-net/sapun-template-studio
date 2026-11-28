@@ -2263,9 +2263,12 @@ async function loadAgentPage(project) {
     const data = await api(`/api/projects/${project.id}/agent`);
     S.agent = { ...S.agent, ...data, selectedModel: S.agent.selectedModel || data.runners?.find((r) => r.id === 'hermes')?.models?.[0]?.id || '', selectedEffort: S.agent.selectedEffort || '' };
     const query = new URLSearchParams(location.hash.split('?')[1] || '');
-    S.agent.selectedTaskId = query.get('task') || S.agent.selectedTaskId || '';
+    S.agent.selectedTaskId = query.has('task') ? query.get('task') : (S.agent.selectedTaskId || '');
+    S.agent.selectedRunId = query.get('run') || '';
     root.innerHTML = agentHtml(project, data);
-    bindAgentPage(project);
+    const startPlan = bindAgentPage(project);
+    const runId = root.querySelector('.agent-run')?.dataset.runId;
+    if (runId) { bindAgentRun(project, runId, startPlan); watchAgentRun(project, runId, startPlan); }
   } catch (err) {
     root.innerHTML = `<div class="panel panel-pad"><p class="runtime-error">${esc(err.message)}</p><button class="btn btn-ghost" id="agent-retry">Повторить</button></div>`;
     $('#agent-retry')?.addEventListener('click', () => loadAgentPage(project));
@@ -2285,12 +2288,15 @@ function agentHtml(project, data) {
   const draftDescription = selectedTask ? (S.agent.drafts?.[selectedTask.id] ?? selectedTask.description) : '';
   const selectedTaskAttachments = selectedTask ? sortedTaskAttachments(selectedTask) : [];
   const visionBlocked = selectedTaskAttachments.length > 0 && !selectedModel?.supports_vision;
-  const run = (data.runs || [])[0];
+  const run = (data.runs || []).find((item) => item.id === S.agent.selectedRunId
+    && (!selectedTask || item.task_id === selectedTask.id))
+    || (data.runs || []).find((item) => !selectedTask || item.task_id === selectedTask.id);
   const repo = data.repo;
-  const canPlan = Boolean(hermes?.connected && repo?.repo_path && selectedModel && S.agent.selectedEffort && !visionBlocked);
+  const canPlan = Boolean(hermes?.connected && repo?.repo_path && selectedModel && S.agent.selectedEffort && !visionBlocked && !(data.runs || []).some((item) => item.active));
   return `<div class="agent-layout">
     <section class="panel panel-pad">
       <div class="toolbar"><div><div class="kicker">AI Agent Control</div><h2 class="memory-title">AI-разработчик</h2><p class="hint">Выбор исполнителя и модели берётся из локального окружения. Открытие страницы не вызывает модель.</p></div><div class="chip-row"><button class="btn btn-ghost btn-sm" id="agent-refresh">Обновить discovery</button></div></div>
+      <div id="agent-current-run">${run ? agentRunHtml(run, tasks, data.previews?.[run.id]) : '<div class="empty-state compact"><h3>Запусков пока нет</h3></div>'}</div>
       <div class="runner-grid">${runners.map(runnerHtml).join('')}</div>
       <div class="agent-form-grid">
         <label>Исполнитель<select class="input" id="agent-runner-select"><option value="hermes" ${hermes?.connected ? '' : 'disabled'}>Hermes + DeepSeek${hermes?.connected ? '' : ' · не подключён'}</option><option disabled>Codex CLI · используйте адаптер позже</option><option disabled>Claude Code · используйте адаптер позже</option></select></label>
@@ -2306,10 +2312,10 @@ function agentHtml(project, data) {
       <div class="form-actions"><span class="hint">По умолчанию сначала план. Утверждение и изменение кода — отдельные действия.</span><button class="btn btn-accent" id="agent-plan-btn" ${canPlan ? '' : 'disabled'}>Подготовить план</button></div>
       ${!repo?.repo_path ? '<p class="runtime-error">Сначала привяжите Git-репозиторий во вкладке «Память».</p>' : ''}
       <div id="agent-job"></div>
-      ${run ? agentRunHtml(run, tasks, data.previews?.[run.id]) : '<div class="empty-state compact"><h3>Запусков пока нет</h3><p>Подготовьте план — это первый и единственный AI-вызов до утверждения.</p></div>'}
+
     <details class="agent-history-details" ${(data.runs || []).length ? "" : "hidden"}>
       <summary>История запусков</summary>
-      <div class="agent-history">${(data.runs || []).length ? data.runs.map((r) => `<div class="history-row"><div><strong>${esc(runStatusLabel(r))}</strong><span>${esc(runPhaseLabel(r))} · ${esc(r.requested_model)} · ${esc(r.requested_effort || 'effort —')}</span></div><time>${fmtDate(r.created_at)}</time></div>`).join('') : '<p class="hint">Пока нет.</p>'}</div>
+      <div class="agent-history">${(data.runs || []).length ? data.runs.map((r) => `<div class="history-row"><div><a href="#/p/${esc(project.id)}/ai?task=${esc(r.task_id)}&amp;run=${esc(r.id)}"><strong>${esc(runStatusLabel(r))}</strong></a><span>${esc(runPhaseLabel(r))} · ${esc(r.requested_model)} · ${esc(r.requested_effort || 'effort —')}</span></div><time>${fmtDate(r.created_at)}</time></div>`).join('') : '<p class="hint">Пока нет.</p>'}</div>
       <p class="hint" style="margin-top:14px">Токены и стоимость показываются только когда Hermes возвращает usage. Для DeepSeek effort фиксируется как переданный, но не подтверждённый провайдером.</p>
     </details>
     </section>
@@ -2351,21 +2357,23 @@ function agentDiagnosticReport(run) {
     `Error: ${run.error || '—'}`,
     '',
     'Safe technical log:',
-    safeAgentLog(run, 80) || '—',
+    (run.events || []).filter((entry) => entry.kind === 'technical').slice(-80).map((entry) => `${entry.at} ${entry.message}`).join('\n') || safeAgentLog(run, 80) || '—',
   ].join('\n');
 }
 
 const RUN_STATUS_LABELS = {
   QUEUED: 'В очереди',
   PLANNING: 'Подготовка плана',
-  PLANNED: 'План готов',
+  PLANNED: 'Ожидает утверждения плана',
   APPROVED: 'План утверждён',
   EXECUTING: 'Разработка выполняется',
   REVIEW: 'Изменения готовы к просмотру',
   ACCEPTED: 'Результат одобрен',
   COMPLETED: 'Применён к локальному проекту',
   RELEASED: 'Опубликован',
-  STOPPED: 'Остановлено',
+  STOPPED: 'Работа остановлена',
+  STOPPING: 'Остановка выполняется',
+  UNCONFIRMED: 'Состояние агента не подтверждено',
   ERROR: 'Ошибка',
 };
 
@@ -2449,7 +2457,7 @@ function agentExecutionErrorHtml(run, canResume = false) {
       <button class="btn btn-ghost btn-sm" data-copy-diagnostics data-run-id="${esc(run.id)}">Скопировать диагностический отчёт</button>
     </div>
     <div id="agent-inspect-result" class="agent-inspect-result" data-run-id="${esc(run.id)}"></div>
-    <p class="hint">Продолжение использует тот же worktree, утверждённый план и выбранные модель/effort. Studio не повторяет уже завершённые действия и не создаёт новый worktree.</p>
+    <p class="hint">Продолжение использует тот же worktree, утверждённый план и выбранные модель/effort. Сохранённые файлы и контрольная точка передаются агенту.</p>
     <details class="agent-diagnostics">
       <summary>Показать техническую диагностику</summary>
       <pre>${esc(agentDiagnosticReport(run))}</pre>
@@ -2515,14 +2523,95 @@ function agentPlanErrorHtml(run) {
   </div>`;
 }
 
-function agentElapsed(run) {
-  if (!run.started_at || !run.finished_at) return '';
-  const ms = new Date(run.finished_at).getTime() - new Date(run.started_at).getTime();
-  if (!Number.isFinite(ms) || ms < 0) return '';
-  const seconds = Math.round(ms / 1000);
-  if (seconds < 60) return `${seconds} сек.`;
+const AGENT_ACTIVITY = {
+  preparing: 'Подготовка к запуску', restoring: 'Восстановление предыдущей сессии',
+  running: 'Разработка выполняется', waiting_model: 'Ожидает ответа AI-модели',
+  responding: 'Получает ответ модели', tool: 'Выполняет инструмент', testing: 'Тестирование',
+  finalizing: 'Подготовка результата', stopping: 'Остановка выполняется',
+  unconfirmed: 'Связь с агентом или его состояние не подтверждены', attention: 'Ожидает подтверждения действия',
+};
+
+function agentElapsed(start, end) {
+  const ms = (end ? Date.parse(end) : Date.now()) - Date.parse(start);
+  if (!Number.isFinite(ms)) return '—';
+  const seconds = Math.max(0, Math.floor(ms / 1000));
   const minutes = Math.floor(seconds / 60);
-  return `${minutes} мин ${seconds % 60} сек.`;
+  return minutes ? `${minutes} мин ${seconds % 60} сек.` : `${seconds} сек.`;
+}
+
+function agentEventRows(events, technical = false) {
+  return events.filter((entry) => (entry.kind === 'technical') === technical)
+    .map((entry) => `<li data-seq="${entry.seq}"><time datetime="${esc(entry.at)}">${esc(new Date(entry.at).toLocaleTimeString('ru-RU'))}</time><span>${esc(entry.message)}</span></li>`).join('');
+}
+
+function agentPlanProgress(run) {
+  const steps = (run.progress?.planSteps || []).map((step) =>
+    !run.active && step.state === 'current' ? { ...step, state: 'attention', evidence: 'Завершение пункта не подтверждено.' } : step);
+  if (!steps.length) return '';
+  const labels = { pending: 'Ожидает', current: 'Выполняется', done: 'Выполнен',
+    attention: 'Требует внимания', error: 'Ошибка', manual: 'Проверяет владелец' };
+  const kinds = { criterion: 'Критерий приёмки', constraint: 'Ограничение' };
+  const items = steps.filter((step) => step.kind !== 'heading');
+  const confirmed = items.filter((step) => step.state === 'done').length;
+  return `<section class="agent-plan-progress"><h4>Утверждённый план</h4>
+    <p class="hint">Пунктов: ${items.length}. Подтверждено проверяемыми событиями: ${confirmed}. Пункты без файла или команды проверки Studio не отмечает: их принимает владелец.</p>
+    <ol>${steps.map((step) => step.kind === 'heading'
+    ? `<li class="plan-heading" data-plan-heading><strong>${esc(step.label)}</strong></li>`
+    : `<li data-plan-kind="${esc(step.kind || 'task')}" data-plan-state="${esc(step.state)}" style="margin-left:${(step.level || 0) * 14}px"><span>${kinds[step.kind] ? `<em class="badge">${esc(kinds[step.kind])}</em> ` : ''}${esc(step.label)}${step.evidence ? `<small>${esc(step.evidence)}</small>` : ''}</span>
+    <span class="badge ${step.state === 'done' ? 'ok' : step.state === 'error' ? 'err' : 'accent'}">${esc(labels[step.state] || labels.manual)}</span></li>`).join('')}</ol></section>`;
+}
+
+function agentAttemptHtml(run) {
+  const attempt = run.attempt;
+  if (!attempt) return '';
+  const metrics = attempt.metrics || {};
+  const usage = run.usage_view || {};
+  const fmt = (value) => new Intl.NumberFormat('ru-RU').format(value);
+  const source = { receipt: 'по квитанции Hermes', session: 'по счётчику сессии', legacy: 'по данным запуска до учёта попыток; может быть неполным' };
+  const current = usage.attempt?.tokens;
+  const total = usage.task?.tokens;
+  const tokenCell = (value, note) => value === null || value === undefined
+    ? '<span class="hint">Нет подтверждённых данных</span>' : `${esc(fmt(value))}${note ? `<small>${esc(note)}</small>` : ''}`;
+  const spend = usage.task || {};
+  const cost = typeof usage.attempt?.cost === 'number' && usage.attempt.cost > 0 ? usage.attempt.cost : null;
+  const date = (value) => value ? esc(new Date(value).toLocaleString('ru-RU', {
+    day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit',
+  })) : '—';
+  return `<dl class="agent-observation">
+    <div><dt>Текущая попытка</dt><dd>${date(attempt.started_at)}</dd></div>
+    <div><dt>Длительность</dt><dd data-agent-elapsed data-start="${esc(attempt.started_at)}" data-end="${esc(attempt.finished_at)}">${agentElapsed(attempt.started_at, attempt.finished_at)}</dd></div>
+    <div><dt>Последний сигнал</dt><dd>${date(attempt.agent_seen_at)}</dd></div>
+    <div><dt>Последнее действие</dt><dd>${date(run.progress?.last_progress_at)}</dd></div>
+    <div><dt>Изменено файлов</dt><dd>${esc(run.active ? (metrics.changedCount ?? '—') : (run.progress?.changedCount ?? metrics.changedCount ?? run.changed_files?.length ?? '—'))}</dd></div>
+    <div><dt>Вызовы модели</dt><dd>${esc(metrics.calls ?? '—')}</dd></div>
+    <div><dt>Токены · эта попытка</dt><dd data-usage-attempt>${tokenCell(current, source[usage.attempt?.source])}</dd></div>
+    <div><dt>Токены · вся задача</dt><dd data-usage-task>${tokenCell(total, spend.partial ? `подтверждено ${spend.confirmedAttempts} из ${spend.attempts} попыток` : (spend.attempts > 1 ? `попыток: ${spend.attempts}` : ''))}</dd></div>
+    ${cost !== null ? `<div><dt>Стоимость · эта попытка</dt><dd>${esc(new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'USD', maximumFractionDigits: 6 }).format(cost))}</dd></div>` : ''}
+  </dl>`;
+}
+
+function agentJournalHtml(run) {
+  if (!run.attempt) return '';
+  const events = run.events || [];
+  return `<section class="agent-journal"><h4>Журнал работы</h4>
+      <ol class="agent-timeline" data-agent-timeline>${agentEventRows(events)}</ol>
+      ${events.some((entry) => entry.kind !== 'technical') ? '' : '<p class="hint">Здесь появятся подтверждённые события.</p>'}
+    </section>
+    <details class="agent-log" data-keep-open="technical"><summary>Технический журнал</summary>
+      <ol class="agent-timeline" data-agent-technical>${agentEventRows(events, true)}</ol>
+      <button class="btn btn-ghost btn-sm" data-agent-history="${esc(run.attempt.id)}">Показать историю событий</button>
+      <div data-agent-history-content></div>
+    </details>
+    <details class="agent-log" data-keep-open="attempts"><summary>История попыток · ${run.attempts.length}</summary>
+      <ul class="agent-attempts">${run.attempts.map((attempt) => `<li>
+        <span>${dateAttempt(attempt.started_at)} · ${esc(({ done: 'Завершена', stopped: 'Остановлена', error: 'Ошибка', unknown: 'Требует проверки' })[attempt.outcome] || 'В работе')}</span>
+        <button class="btn btn-ghost btn-sm" data-agent-history="${esc(attempt.id)}">События</button><div data-agent-history-content></div>
+      </li>`).join('')}</ul>
+    </details>`;
+}
+
+function dateAttempt(value) {
+  return esc(fmtDate(value));
 }
 
 function agentRunHtml(run, tasks, preview = null) {
@@ -2536,41 +2625,59 @@ function agentRunHtml(run, tasks, preview = null) {
   const canReview = run.status === 'REVIEW' && task?.status === 'REVIEW';
   const canApply = run.status === 'ACCEPTED' && task?.status === 'ACCEPTED';
   const canPreview = ['REVIEW', 'ACCEPTED', 'COMPLETED'].includes(run.status);
-  const canResume = ['ERROR', 'STOPPED'].includes(run.status)
+  const recovery = run.recovery || {};
+  const canResume = !run.active && recovery.canResume === true && ['ERROR', 'STOPPED'].includes(run.status)
     && String(run.phase || '').toLowerCase() === 'execute'
     && task?.status === 'APPROVED' && Boolean(run.worktree) && Boolean(task?.plan_md || run.result_md);
-  const usage = run.usage || {};
-  const statusLabel = runStatusLabel(run);
-  const statusKind = run.status === 'ERROR' ? 'err' : (isSuccessfulResult ? 'ok' : 'accent');
-  const elapsed = agentElapsed(run);
-  return `<div class="agent-run" data-run-status="${esc(run.status)}" data-run-phase="${esc(run.phase || '')}">
-    <div class="toolbar"><div><div class="chip-row"><span class="badge ${statusKind}">${esc(statusLabel)}</span><span class="badge">${esc(runPhaseLabel(run))}</span><span class="badge">${esc(run.runner)}</span>${run.commit_sha ? `<span class="badge">${esc(run.commit_sha.slice(0, 12))}</span>` : ''}</div><h3>${esc(task?.title || 'AI run')}</h3></div><span class="hint">${fmtDate(run.created_at)}</span></div>
-    <div class="agent-facts"><span>модель: <code>${esc(run.requested_model)}</code> · усилие: <code>${esc(run.requested_effort || '—')}</code></span><span>фактическая модель: <code>${esc(run.effective_model || 'не подтверждена')}</code></span><span>запуск: <code>${esc(fmtDate(run.created_at))}</code>${run.finished_at ? ` · завершён: <code>${esc(fmtDate(run.finished_at))}</code>` : ''}${elapsed ? ` · длительность: <code>${esc(elapsed)}</code>` : ''}</span></div>
-    ${agentStepsHtml(run, task)}
+  const resumeBlocked = !run.active && ['ERROR', 'STOPPED'].includes(run.status) && !canResume && Boolean(recovery.reason);
+  const statusLabel = run.activity === 'running' && run.phase === 'plan' ? 'Планирование'
+    : AGENT_ACTIVITY[run.activity] || runStatusLabel(run);
+  const statusKind = run.status === 'ERROR' || run.activity === 'unconfirmed' ? 'err' : (isSuccessfulResult ? 'ok' : 'accent');
+  const canReconcile = recovery.canReconcile === true;
+  const canManualRelease = recovery.canManualRelease === true;
+  const canStop = run.active && run.attempt && !run.attempt.outcome && run.attempt.activity !== 'finalizing';
+  const stopPending = canStop && run.attempt.stop_requested_at;
+  return `<div class="agent-run" data-run-id="${esc(run.id)}" data-run-status="${esc(run.status)}" data-run-phase="${esc(run.phase || '')}">
+    <div class="agent-run-head">
+      <div><h3>${esc(task?.title || 'AI-разработчик')}</h3>
+        <div class="agent-status-line" role="status">${run.active && run.activity !== 'unconfirmed' ? '<i class="agent-live-dot" aria-hidden="true"></i>' : ''}
+          <span class="badge ${statusKind}">${esc(statusLabel)}</span><span class="hint">${esc(runPhaseLabel(run))}</span></div>
+      </div>
+      <div class="chip-row">
+        ${canReconcile ? `<button class="btn btn-ghost btn-sm" id="agent-reconcile">${recovery.state === 'legacy_unverified' ? 'Проверить предыдущий запуск' : 'Проверить состояние'}</button>` : ''}
+        ${canManualRelease ? '<button class="btn btn-ghost btn-sm" id="agent-release-manual">Подтвердить вручную, что агент не работает</button>' : ''}
+        ${canStop || (canReconcile && recovery.state !== 'legacy_unverified') ? `<button class="btn btn-ghost btn-sm" id="agent-stop" ${stopPending ? 'disabled' : ''}>${stopPending ? 'Останавливается…' : (run.phase === 'plan' ? 'Остановить планирование' : 'Остановить разработку')}</button>` : ''}
+      </div>
+    </div>
+    <p class="hint" data-agent-refresh-status hidden></p>
+    ${resumeBlocked ? `<p class="agent-blocked" role="status" data-recovery-state="${esc(recovery.state)}"><strong>Продолжение заблокировано.</strong> ${esc(recovery.reason)}</p>` : ''}
+    ${run.activity === 'unconfirmed' ? '<p class="hint">Studio проверяет, доступно ли состояние агента. Продолжение станет доступно после подтверждения завершения предыдущей попытки.</p>' : ''}
+    ${agentAttemptHtml(run)}
+    <p class="agent-facts">${esc(run.runner)} · ${esc(run.effective_model || run.requested_model || 'Модель неизвестна')}
+      · effort ${esc(run.effective_effort || (run.requested_effort ? 'запрошен ' + run.requested_effort + ', подтверждения нет' : '—'))}</p>
     ${isExecutionError ? agentExecutionErrorHtml(run, canResume) : (isPlanError ? agentPlanErrorHtml(run) : '')}
-    ${run.status === 'PLANNING' ? '<p class="hint"><strong>Подготовка плана.</strong> Это ещё не разработка: изменения в source не вносятся.</p>' : ''}
-    ${run.status === 'EXECUTING' ? `<p class="hint"><strong>Разработка выполняется в изолированном worktree.</strong> Studio продолжит в новой технической сессии, если Hermes завершит текущую по своему внутреннему лимиту; повторное утверждение не требуется.</p>${agentProgressHtml(run)}` : ''}
-    ${run.status === 'STOPPED' ? `<p class="hint"><strong>Разработка остановлена.</strong> Worktree и утверждённый план сохранены. Продолжение — отдельное решение владельца.</p>${agentProgressHtml(run)}` : ''}
-    ${isSuccessfulResult ? agentCompletionReportHtml(run, task) : ''}
-    ${run.status === 'ACCEPTED' ? '<p class="hint"><strong>Работа одобрена, но ещё не интегрирована в source.</strong> Код остаётся в worktree; нажмите «Применить в исходный проект» отдельно.</p>' : ''}
-    ${run.status === 'COMPLETED' ? '<p class="hint"><strong>Код интегрирован в source.</strong> Публикация не выполнялась — подтверждённый релиз фиксируется отдельно на вкладке «Релизы».</p>' : ''}
-    ${run.status === 'RELEASED' ? '<p class="hint"><strong>Релиз подтверждён и зафиксирован.</strong> Это отдельный шаг после интеграции в source.</p>' : ''}
-    ${run.applied_sha ? `<p class="hint">Applied source commit: <code>${esc(run.applied_sha)}</code>${run.source_head ? ` · source HEAD: <code>${esc(run.source_head)}</code>` : ''}</p>` : ''}
-    ${approvedPlan ? `<details class="task-plan" ${(run.status === 'PLANNED' || run.status === 'APPROVED') ? 'open' : ''}><summary>Утверждённый план</summary><pre>${esc(approvedPlan)}</pre></details>` : ''}
-    ${run.changed_files?.length ? `<div class="chip-row">${run.changed_files.map((f) => `<span class="badge">${esc(f.path || f)}</span>`).join('')}</div>` : ''}
-    ${run.commit_sha ? `<div class="chip-row" style="margin-top:10px"><button class="btn btn-ghost btn-sm" id="agent-diff">Показать Git diff worktree</button></div><pre id="agent-diff-content" hidden></pre>` : ''}
-    ${run.worktree ? `<p class="hint">Worktree: <code>${esc(run.worktree)}</code></p>` : ''}
-    ${usage.total ? `<p class="hint">Usage: ${esc(String(usage.total))} tokens · input ${esc(String(usage.input || 0))} · output ${esc(String(usage.output || 0))}${usage.cache_read ? ` · cache read ${esc(String(usage.cache_read))}` : ''}</p>` : ''}
-    ${preview ? `<div class="preview-panel"><span class="badge ok">preview запущен</span><a class="btn btn-accent btn-sm" id="agent-preview-open" href="${esc(preview.url)}" target="_blank" rel="noreferrer">Открыть preview изменений ↗</a><code>${esc(preview.url)}</code><button class="btn btn-ghost btn-sm" id="agent-preview-stop">Остановить preview</button></div>` : (canPreview ? `<div class="preview-panel"><span class="hint">Изменения находятся в отдельной ветке. Откройте их в локальном preview, не затрагивая source.</span><button class="btn btn-ghost btn-sm" id="agent-preview">Запустить проект с AI-изменениями</button></div>` : '')}
+    ${run.status === 'STOPPED' && approvedPlan ? '<p class="hint">Утверждённый план и сохранённые изменения доступны для продолжения.</p>' : ''}
     <div class="chip-row task-actions">
-      ${canApprove ? `<button class="btn btn-accent btn-sm" id="agent-approve">Утвердить план</button>` : ''}
-      ${canExecute ? `<button class="btn btn-accent btn-sm" id="agent-execute">Запустить разработку</button>` : ''}
+      ${canApprove ? '<button class="btn btn-accent btn-sm" id="agent-approve">Утвердить план</button>' : ''}
+      ${canExecute ? '<button class="btn btn-accent btn-sm" id="agent-execute">Запустить разработку</button>' : ''}
       ${run.status === 'STOPPED' && canResume ? `<button class="btn btn-accent btn-sm" data-agent-resume="${esc(run.id)}">Продолжить разработку</button>` : ''}
-      ${['PLANNING', 'EXECUTING'].includes(run.status) ? '<button class="btn btn-ghost btn-sm" id="agent-stop">Остановить</button>' : ''}
-      ${canReview ? '<button class="btn btn-ghost btn-sm" id="agent-revise">Вернуть на доработку</button><button class="btn btn-accent btn-sm" id="agent-accept">Одобрить работу</button>' : ''}
+    ${canReview ? '<button class="btn btn-ghost btn-sm" id="agent-revise">Вернуть на доработку</button><button class="btn btn-accent btn-sm" id="agent-accept">Одобрить работу</button>' : ''}
       ${canApply ? '<button class="btn btn-accent btn-sm" id="agent-apply">Применить в исходный проект</button>' : ''}
     </div>
-    ${(isPlanError || isExecutionError) ? '' : `<details class="agent-log"><summary>Технический журнал · ${run.log?.length || 0}</summary><pre>${esc(safeAgentLog(run, 60))}</pre></details>`}
+    ${agentPlanProgress(run)}
+    ${agentJournalHtml(run)}
+    ${isSuccessfulResult ? agentCompletionReportHtml(run, task) : ''}
+    ${preview ? `<div class="preview-panel"><span class="badge ok">preview запущен</span><a class="btn btn-ghost btn-sm" id="agent-preview-open" href="${esc(preview.url)}" target="_blank" rel="noreferrer">Открыть preview</a><button class="btn btn-ghost btn-sm" id="agent-preview-stop">Остановить preview</button></div>` : (canPreview ? '<div class="preview-panel"><button class="btn btn-ghost btn-sm" id="agent-preview">Запустить проект с AI-изменениями</button></div>' : '')}
+    ${approvedPlan ? `<details class="task-plan" data-keep-open="plan" ${run.status === 'PLANNED' || run.status === 'APPROVED' ? 'open' : ''}><summary>Текст утверждённого плана</summary><pre>${esc(approvedPlan)}</pre></details>` : ''}
+    <details class="agent-log" data-keep-open="diagnostics"><summary>Файлы и диагностика</summary>
+      ${agentStepsHtml(run, task)}
+      ${agentProgressHtml(run)}
+      ${run.applied_sha ? `<p class="hint">Applied source commit: <code>${esc(run.applied_sha)}</code></p>` : ''}
+      ${run.worktree ? `<p class="hint">Worktree <code>${esc(run.worktree)}</code></p>` : ''}
+      ${run.changed_files?.length ? `<ul class="file-list">${run.changed_files.map((f) => `<li>${esc(f.path || f)}</li>`).join('')}</ul>` : ''}
+      ${run.commit_sha ? '<button class="btn btn-ghost btn-sm" id="agent-diff">Показать Git diff worktree</button><pre id="agent-diff-content" hidden></pre>' : ''}
+      ${!run.attempt ? `<pre>${esc(safeAgentLog(run, 100))}</pre>` : ''}
+    </details>
   </div>`;
 }
 
@@ -2606,10 +2713,6 @@ async function loadAgentInspection(project, runId, button) {
 function bindAgentPage(project) {
   const hermes = S.agent.runners?.find((r) => r.id === 'hermes');
   const selectedTask = (S.agent.tasks || []).find((t) => t.id === S.agent.selectedTaskId);
-  const routeFresh = async () => {
-    const fresh = await refreshProjectData(project);
-    await loadAgentPage(fresh);
-  };
   const currentDescription = () => {
     const value = $('#agent-task-text')?.value;
     if (value !== undefined && S.agent.selectedTaskId) S.agent.drafts[S.agent.selectedTaskId] = value;
@@ -2642,7 +2745,7 @@ function bindAgentPage(project) {
   $('#agent-task-select')?.addEventListener('change', () => {
     currentDescription();
     S.agent.selectedTaskId = $('#agent-task-select').value;
-    renderAgent(project);
+    location.hash = `#/p/${project.id}/ai?task=${encodeURIComponent(S.agent.selectedTaskId)}`;
   });
   const startPlan = async () => {
     const taskId = $('#agent-task-select').value;
@@ -2653,11 +2756,46 @@ function bindAgentPage(project) {
       const data = await api(`/api/projects/${project.id}/agent/plan`, { method: 'POST', body: {
         taskId: taskId || undefined, description, model: S.agent.selectedModel, effort: S.agent.selectedEffort,
       } });
-      showAgentJob();
-      await pollJob(data.jobId, { onLog: showAgentJobLog, onDone: async () => { toast('План готов'); await routeFresh(); } });
+      S.agent.selectedTaskId = data.task_id || data.task?.id || '';
+      history.replaceState(null, '', `#/p/${project.id}/ai?task=${encodeURIComponent(S.agent.selectedTaskId)}&run=${encodeURIComponent(data.runId)}`);
+      applyAgentSnapshot(project, data, startPlan);
+      watchAgentRun(project, data.runId, startPlan);
     } catch (err) { toast(err.message, true); await loadAgentPage(project); }
   };
   $('#agent-plan-btn')?.addEventListener('click', startPlan);
+  return startPlan;
+}
+
+function bindAgentRun(project, runId, startPlan) {
+  const routeFresh = async () => {
+    const fresh = await refreshProjectData(project);
+    await loadAgentPage(fresh);
+  };
+  const current = () => (S.agent.runs || []).find((item) => item.id === runId);
+  const agentCommand = async (action, button) => {
+    if (button) button.disabled = true;
+    try {
+      const snapshot = await api(`/api/projects/${project.id}/agent/${action}`, { method: 'POST', body: { runId } });
+      applyAgentSnapshot(project, snapshot, startPlan);
+      watchAgentRun(project, runId, startPlan);
+    } catch (err) {
+      if (button?.isConnected) button.disabled = false;
+      toast(err.message, true);
+    }
+  };
+  document.querySelectorAll('[data-agent-history]').forEach((button) => button.addEventListener('click', async () => {
+    const target = button.parentElement.querySelector('[data-agent-history-content]');
+    const next = Number(button.dataset.after) || 0;
+    try {
+      const snapshot = await api(`/api/projects/${project.id}/agent/runs/${runId}?attempt=${button.dataset.agentHistory}&after=${next}&history=1`);
+      const events = snapshot.run.events;
+      target.insertAdjacentHTML('beforeend', `<ol class="agent-timeline">${events.map((entry) =>
+        `<li><time>${esc(new Date(entry.at).toLocaleTimeString('ru-RU'))}</time><span>${esc(entry.message)}</span></li>`).join('')}</ol>`);
+      button.dataset.after = events.at(-1)?.seq || next;
+      button.textContent = events.length === 200 ? 'Следующие события' : 'История загружена';
+      button.disabled = events.length < 200;
+    } catch (err) { toast(err.message, true); }
+  }));
   document.querySelectorAll('[data-agent-retry-plan]').forEach((button) => button.addEventListener('click', startPlan));
   document.querySelectorAll('[data-copy-diagnostics]').forEach((button) => {
     button.addEventListener('click', async () => {
@@ -2683,42 +2821,28 @@ function bindAgentPage(project) {
   document.querySelectorAll('[data-agent-inspect]').forEach((button) => {
     button.addEventListener('click', () => loadAgentInspection(project, button.dataset.agentInspect, button));
   });
-  document.querySelectorAll('[data-agent-resume]').forEach((button) => {
-    button.addEventListener('click', async () => {
-      const runId = button.dataset.agentResume;
-      if (!runId) return;
-      button.disabled = true;
-      try {
-        const data = await api(`/api/projects/${project.id}/agent/resume`, { method: 'POST', body: { runId } });
-        toast('Продолжаю разработку в сохранённом worktree');
-        showAgentJob();
-        await pollJob(data.jobId, { onLog: showAgentJobLog, onDone: async () => { toast('Изменения готовы к проверке'); await routeFresh(); } });
-      } catch (err) {
-        button.disabled = false;
-        toast(err.message, true);
-        await loadAgentPage(project);
-      }
-    });
-  });
+  document.querySelectorAll('[data-agent-resume]').forEach((button) =>
+    button.addEventListener('click', () => agentCommand('resume', button)));
   $('#agent-approve')?.addEventListener('click', async () => {
-    const run = (S.agent.runs || [])[0];
+    const run = current();
     try { await api(`/api/projects/${project.id}/tasks/${run.task_id}`, { method: 'PATCH', body: { status: 'APPROVED' } }); toast('План утверждён'); await routeFresh(); }
     catch (err) { toast(err.message, true); }
   });
-  $('#agent-execute')?.addEventListener('click', async () => {
-    const run = (S.agent.runs || [])[0];
+  $('#agent-execute')?.addEventListener('click', (event) => agentCommand('execute', event.currentTarget));
+  $('#agent-stop')?.addEventListener('click', (event) => agentCommand('stop', event.currentTarget));
+  $('#agent-reconcile')?.addEventListener('click', (event) => agentCommand('reconcile', event.currentTarget));
+  $('#agent-release-manual')?.addEventListener('click', async (event) => {
+    if (!window.confirm('Подтвердить, что AI-агент для этого запуска не работает? Studio ещё раз проверит процессы рабочей копии и сессии Hermes. Если вы ошибётесь, две копии агента могут менять одни файлы.')) return;
+    const button = event.currentTarget;
+    button.disabled = true;
     try {
-      const data = await api(`/api/projects/${project.id}/agent/execute`, { method: 'POST', body: { runId: run.id } });
-      showAgentJob(); await pollJob(data.jobId, { onLog: showAgentJobLog, onDone: async () => { toast('Изменения готовы к проверке'); await routeFresh(); } });
-    } catch (err) { toast(err.message, true); await loadAgentPage(project); }
-  });
-  $('#agent-stop')?.addEventListener('click', async () => {
-    const run = (S.agent.runs || [])[0];
-    try { await api(`/api/projects/${project.id}/agent/stop`, { method: 'POST', body: { runId: run.id } }); toast('Остановлено'); await routeFresh(); }
-    catch (err) { toast(err.message, true); }
+      const snapshot = await api(`/api/projects/${project.id}/agent/release-manual`, { method: 'POST', body: { runId, confirm: true } });
+      applyAgentSnapshot(project, snapshot, startPlan);
+      watchAgentRun(project, runId, startPlan);
+    } catch (err) { if (button.isConnected) button.disabled = false; toast(err.message, true); }
   });
   $('#agent-preview')?.addEventListener('click', async () => {
-    const run = (S.agent.runs || [])[0];
+    const run = current();
     try {
       const data = await api(`/api/projects/${project.id}/agent/preview`, { method: 'POST', body: { runId: run.id } });
       showAgentJob();
@@ -2726,12 +2850,12 @@ function bindAgentPage(project) {
     } catch (err) { toast(err.message, true); await loadAgentPage(project); }
   });
   $('#agent-preview-stop')?.addEventListener('click', async () => {
-    const run = (S.agent.runs || [])[0];
+    const run = current();
     try { await api(`/api/projects/${project.id}/agent/preview/stop`, { method: 'POST', body: { runId: run.id } }); toast('Preview остановлен'); await routeFresh(); }
     catch (err) { toast(err.message, true); }
   });
   $('#agent-diff')?.addEventListener('click', async () => {
-    const run = (S.agent.runs || [])[0];
+    const run = current();
     const out = $('#agent-diff-content');
     if (!out) return;
     try {
@@ -2741,12 +2865,12 @@ function bindAgentPage(project) {
     } catch (err) { toast(err.message, true); }
   });
   $('#agent-accept')?.addEventListener('click', async () => {
-    const run = (S.agent.runs || [])[0];
+    const run = current();
     try { await api(`/api/projects/${project.id}/tasks/${run.task_id}`, { method: 'PATCH', body: { status: 'ACCEPTED' } }); toast('Работа одобрена; код ожидает интеграции'); await routeFresh(); }
     catch (err) { toast(err.message, true); }
   });
   $('#agent-apply')?.addEventListener('click', async () => {
-    const run = (S.agent.runs || [])[0];
+    const run = current();
     if (!window.confirm('Применить одобренный worktree в исходный проект? Создаётся отдельный commit в source; push/deploy не выполняются.')) return;
     try {
       const data = await api(`/api/projects/${project.id}/tasks/${run.task_id}/apply`, { method: 'POST' });
@@ -2755,7 +2879,7 @@ function bindAgentPage(project) {
     } catch (err) { toast(err.message, true); }
   });
   $('#agent-revise')?.addEventListener('click', async () => {
-    const run = (S.agent.runs || [])[0];
+    const run = current();
     const task = (S.agent.tasks || []).find((t) => t.id === run.task_id);
     const note = window.prompt('Что вернуть на доработку? Комментарий останется в задаче.');
     if (note === null) return;
@@ -2768,6 +2892,100 @@ function bindAgentPage(project) {
     } catch (err) { toast(err.message, true); }
   });
 }
+
+let agentWatchToken;
+
+function applyAgentSnapshot(project, snapshot, startPlan) {
+  const panel = $('#agent-current-run');
+  if (!panel || !location.hash.startsWith(`#/p/${project.id}/ai`)) return;
+  const { run, task, preview } = snapshot;
+  const previous = S.agent.runs?.find((item) => item.id === run.id);
+  if (previous?.attempt?.id && previous.attempt.id === run.attempt?.id && snapshot.incremental) {
+    const events = new Map((previous.events || []).map((entry) => [entry.seq, entry]));
+    for (const entry of run.events || []) events.set(entry.seq, entry);
+    run.events = [...events.values()].slice(-250);
+  }
+  S.agent.runs = [run, ...(S.agent.runs || []).filter((item) => item.id !== run.id)];
+  if (task) S.agent.tasks = [task, ...(S.agent.tasks || []).filter((item) => item.id !== task.id)];
+  S.agent.previews = { ...S.agent.previews, [run.id]: preview };
+  const expanded = new Map([...panel.querySelectorAll('[data-keep-open]')].map((el) => [el.dataset.keepOpen, el.open]));
+  const scroll = [...panel.querySelectorAll('.agent-timeline')].map((el) => ({
+    top: el.scrollTop, following: el.scrollHeight - el.scrollTop - el.clientHeight <= 12,
+  }));
+  const focused = document.activeElement;
+  const focusId = panel.contains(focused) ? focused.id : '';
+  const history = [...panel.querySelectorAll('[data-agent-history-content]')].map((element) => element.innerHTML);
+  const historyButtons = [...panel.querySelectorAll('[data-agent-history]')].map((button) =>
+    ({ text: button.textContent, disabled: button.disabled, after: button.dataset.after }));
+  panel.innerHTML = agentRunHtml(run, S.agent.tasks, preview);
+  if (previous?.attempt?.id === run.attempt?.id && run.attempt?.id) {
+    panel.querySelectorAll('[data-agent-history-content]').forEach((element, index) => {
+      if (history[index]) element.innerHTML = history[index];
+    });
+    panel.querySelectorAll('[data-agent-history]').forEach((button, index) => {
+      const saved = historyButtons[index];
+      if (!saved?.after) return;
+      button.textContent = saved.text;
+      button.disabled = saved.disabled;
+      button.dataset.after = saved.after;
+    });
+  }
+  panel.querySelectorAll('[data-keep-open]').forEach((el) => {
+    if (expanded.has(el.dataset.keepOpen) && previous?.status === run.status) el.open = expanded.get(el.dataset.keepOpen);
+  });
+  panel.querySelectorAll('.agent-timeline').forEach((el, index) => {
+    el.scrollTop = !scroll[index] || scroll[index].following ? el.scrollHeight : scroll[index].top;
+  });
+  if (focusId) document.getElementById(focusId)?.focus({ preventScroll: true });
+  const planButton = $('#agent-plan-btn');
+  const blocked = Boolean($('#agent-model-select')?.disabled || !S.agent.repo?.repo_path);
+  const selected = S.agent.tasks.find((item) => item.id === S.agent.selectedTaskId);
+  const model = S.agent.runners?.find((item) => item.id === 'hermes' && item.connected)?.models?.find((item) => item.id === S.agent.selectedModel);
+  if (planButton) planButton.disabled = blocked || !model || !S.agent.selectedEffort ||
+    Boolean(sortedTaskAttachments(selected).length && !model.supports_vision) || S.agent.runs.some((item) => item.active);
+
+  bindAgentRun(project, run.id, startPlan);
+}
+
+function watchAgentRun(project, runId, startPlan) {
+  const panel = $('#agent-current-run');
+  if (!panel) return;
+  const token = Symbol();
+  agentWatchToken = token;
+  let previousSignature = '';
+  const stillWatching = () => agentWatchToken === token && panel.isConnected;
+  const poll = async () => {
+    if (!stillWatching()) return;
+    const previous = S.agent.runs?.find((run) => run.id === runId);
+    const attempt = previous?.attempt;
+    const seq = previous?.events?.at(-1)?.seq;
+    const query = attempt && seq ? `?attempt=${attempt.id}&after=${seq}` : '';
+    try {
+      const snapshot = await api(`/api/projects/${project.id}/agent/runs/${runId}${query}`);
+      if (!stillWatching()) return;
+      snapshot.incremental = Boolean(query && snapshot.run.attempt?.id === attempt.id);
+      const { run } = snapshot;
+      const signature = JSON.stringify([run.updated_at, run.activity, run.attempt, run.events?.at(-1)?.seq || seq, snapshot.task?.updated_at, snapshot.preview]);
+      const notice = panel.querySelector('[data-agent-refresh-status]');
+      if (signature !== previousSignature || (notice && !notice.hidden)) {
+        applyAgentSnapshot(project, snapshot, startPlan);
+        previousSignature = signature;
+      }
+      if (!run.active) return;
+    } catch {
+      if (!stillWatching()) return;
+      const notice = panel.querySelector('[data-agent-refresh-status]');
+      if (notice) { notice.hidden = false; notice.textContent = 'Связь со Studio прервалась. Показываю последнее полученное состояние и повторяю подключение.'; }
+    }
+    setTimeout(poll, 1200);
+  };
+  void poll();
+}
+
+setInterval(() => {
+  const timer = document.querySelector('[data-agent-elapsed]');
+  if (timer && !timer.dataset.end) timer.textContent = agentElapsed(timer.dataset.start, '');
+}, 1000);
 
 function showAgentJob() {
   const root = $('#agent-job');

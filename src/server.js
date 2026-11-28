@@ -1,4 +1,9 @@
 import http from 'node:http';
+import { spawn } from 'node:child_process';
+import { reserveAttempt, getAttempt, finishAttempt, runView, requestAttemptStop, readEvents, recordEvent, setAttemptActivity,
+  ownershipEvidence, claimStaleAttempt, adoptLegacyAttempt, releaseAttemptManually, WORKER_TIMEOUT_MS } from './agent-state.js';
+import { approvedPlanSteps } from './plan-tracking.js';
+import { pidAlive, workerAlive, worktreeProcesses, verifyLegacyQuiescent, hermesSessionsEnded, legacySessionIds } from './agent-quiescence.js';
 import path from 'node:path';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -23,9 +28,9 @@ import { buildWorkspace } from './builder.js';
 import { runFidelityReview } from './fidelity.js';
 import { serveDir } from './static-preview.js';
 import { describeRuntime, startRuntime, stopRuntime, restartRuntime, reconcileRuntimes, stopAllRuntimes } from './runtime.js';
-import { discoverRunners, validateSelection, validateVisionSelection, planWithHermes, executeWithHermes, stopRun, isRunAlive } from './agent-runner.js';
-import { inspectRepo, ensureProjectMemory, readProjectMemory, buildAgentContext, updateMemoryAfterTask, recordReleaseMemory } from './project-memory.js';
-import { createWorktree, createPlanSandbox, removePlanSandbox, statusWorktree, commitWorktree, integrateWorktree } from './worktree.js';
+import { discoverRunners, validateSelection, validateVisionSelection, controlledHermesCommand } from './agent-runner.js';
+import { inspectRepo, ensureProjectMemory, readProjectMemory, buildAgentContext, recordReleaseMemory } from './project-memory.js';
+import { statusWorktree, integrateWorktree } from './worktree.js';
 import { startWorktreePreview, stopWorktreePreview, getWorktreePreview, listWorktreePreviews, stopAllWorktreePreviews } from './worktree-preview.js';
 import {
   addTaskAttachment, updateTaskAttachmentComment, removeTaskAttachment, readTaskAttachment,
@@ -33,7 +38,7 @@ import {
   MAX_ATTACHMENT_BYTES,
 } from './attachments.js';
 import {
-  DATA_DIR, ROOT, PUBLIC_DIR, DOWNLOAD_DIR, downloadFile, ensureDir, id, nowIso, sha256File, logStep, execFileP,
+  DATA_DIR, PUBLIC_DIR, DOWNLOAD_DIR, downloadFile, ensureDir, id, nowIso, sha256File, logStep, execFileP,
 } from './util.js';
 
 const PORT = Number(process.env.PORT || 4123);
@@ -122,154 +127,77 @@ async function inspectRunWorktree(run, projectId) {
   };
 }
 
-async function reconcileStaleAgentRuns() {
-  const rows = getDb().prepare("SELECT id,status,phase FROM agent_runs WHERE status IN ('PLANNING','EXECUTING')").all();
-  for (const row of rows) {
-    if (isRunAlive(row.id)) continue;
-    const run = getAgentRun(row.id);
-    const task = run?.task_id ? getProjectTask(run.task_id) : null;
-    if (!run) continue;
-    if (run.status === 'PLANNING') {
-      updateAgentRun(run.id, {
-        status: 'STOPPED', phase: 'plan', pid: 0, finished_at: nowIso(),
-        error: 'Studio была перезапущена до завершения планирования. План не сохранён; задача и вложения сохранены.',
-      });
-      if (task?.status === 'NEW') updateProjectTask(task.id, { status: 'NEW' });
-      continue;
-    }
-    let files = [];
-    if (run.worktree) {
-      try {
-        const worktree = await resolveSafeRunWorktree(run, getProjectRepo(run.project_id));
-        files = (await statusWorktree(worktree, run.base_sha || '')).files;
-      } catch { /* keep the saved worktree metadata for a later diagnosis */ }
-    }
-    const progress = { ...(run.progress || {}), interrupted_at: nowIso(), changedCount: files.length, files: files.map((f) => f.path) };
-    updateAgentRun(run.id, {
-      status: 'STOPPED', phase: 'execute', pid: 0, finished_at: nowIso(),
-      error: 'Studio была перезапущена во время разработки. Worktree, план и изменения сохранены; можно продолжить без нового плана.',
-      changed_files_json: files, progress_json: progress,
-    });
-    if (task?.status === 'IN_PROGRESS') updateProjectTask(task.id, { status: 'APPROVED', changed_files_json: files });
-  }
+// Runs that never tracked steps still show the whole approved plan; nothing in it is marked as done.
+function withPlan(view) {
+  if (view.progress?.planSteps?.length) return view;
+  const plan = getProjectTask(view.task_id)?.plan_md;
+  if (!plan || String(view.phase || '').toLowerCase() !== 'execute') return view;
+  const planSteps = approvedPlanSteps(plan).map((step) => (step.state === 'pending' ? { ...step, state: 'manual' } : step));
+  return { ...view, progress: { ...view.progress, planSteps } };
 }
 
-async function runExecutionJob({ projectId, project, runId, repo, discovery, visionAttachments, worktreeInfo = null, log, resumed = false }) {
+function runSnapshot(runId) {
   const run = getAgentRun(runId);
-  if (!run) throw new Error('AI run не найден');
-  const task = getProjectTask(run.task_id);
-  if (!task) throw new Error('Задача не найдена');
-  let active = worktreeInfo;
-  let sourceBefore = null;
-  try {
-    if (!active) {
-      active = await createWorktree({
-        repoPath: repo.repo_path, taskId: task.id, title: task.title,
-        worktreesDir: path.join(DATA_DIR, 'worktrees'),
-      });
-    }
-    const baseHead = active.baseHead || run.base_sha || '';
-    const progressBase = run.progress || {};
-    updateAgentRun(run.id, {
-      status: 'EXECUTING', phase: 'execute', branch: active.branch || run.branch, worktree: active.worktree,
-      base_sha: baseHead, error: '', pid: 0, finished_at: '',
-      started_at: run.started_at || nowIso(),
-      progress_json: {
-        ...progressBase, sessions: Math.max(1, Number(progressBase.sessions) || 0),
-        resumed, resumed_at: resumed ? nowIso() : progressBase.resumed_at,
-        last_progress_at: nowIso(), target: active.worktree, started_at: run.started_at || nowIso(),
-      },
-    });
-    updateProjectTask(task.id, { status: 'IN_PROGRESS', branch: active.branch || run.branch });
-    const context = await buildAgentContext({ project, repoPath: repo.repo_path, task });
-    sourceBefore = await inspectRepo(repo.repo_path);
-    const onLog = (entry) => {
-      log(entry.message);
-      const current = getAgentRun(run.id);
-      if (current) updateAgentRun(run.id, { log_json: [...current.log, entry] });
-    };
-    const onProgress = (progress) => {
-      const current = getAgentRun(run.id);
-      if (!current) return;
-      updateAgentRun(run.id, {
-        progress_json: {
-          ...(current.progress || {}), ...progress,
-          target: active.worktree, branch: active.branch || run.branch,
-          last_progress_at: nowIso(), updated_at: nowIso(),
-        },
-      });
-    };
-    const result = await executeWithHermes({
-      discovery, model: run.requested_model, effort: run.requested_effort,
-      context: context.text, task, plan: task.plan_md || run.result_md, worktree: active.worktree, baseHead,
-      runId: run.id, onLog, onPid: (pid) => updateAgentRun(run.id, { pid }), attachments: visionAttachments, onProgress,
-      initialSessions: Number(progressBase.sessions) || 0,
-      initialHandoff: progressBase.checkpoint || null,
-    });
-    const sourceAfter = await inspectRepo(repo.repo_path);
-    if (sourceAfter.head !== sourceBefore.head || sourceAfter.dirty !== sourceBefore.dirty || sourceAfter.status !== sourceBefore.status) {
-      throw Object.assign(new Error('AI изменил source-репозиторий за пределами разрешённого worktree. Результат не принят; source требует проверки владельцем.'), { code: 'SCOPE_VIOLATION' });
-    }
-    const afterAgent = await statusWorktree(active.worktree, baseHead);
-    if (afterAgent.files.some((f) => /TEMPLATE-LOCK\.md/i.test(f.path))) {
-      throw new Error('Защищённый TEMPLATE-LOCK.md изменён агентом. Изменение не принято; требуется отдельное решение владельца.');
-    }
-    const changedBeforeMemory = afterAgent.files;
-    if (!changedBeforeMemory.length && afterAgent.head === baseHead) {
-      throw new Error('Агент завершился, но не изменил ни одного файла. Задача не считается выполненной.');
-    }
-    await updateMemoryAfterTask({
-      repoPath: active.worktree, project, task: { ...task, status: 'REVIEW' }, run: { ...run, ...active },
-      changedFiles: changedBeforeMemory.map((f) => f.path), commitSha: '', summary: result.text.slice(0, 4000),
-    });
-    const committed = await commitWorktree(active.worktree, `studio: ${task.title}`, baseHead);
-    const after = await statusWorktree(active.worktree, baseHead);
-    updateAgentRun(run.id, {
-      status: 'REVIEW', phase: 'review', pid: 0, result_md: result.text,
-      effective_model: result.effectiveModel, effective_effort: '', changed_files_json: committed.changedFiles,
-      commit_sha: committed.commitSha, usage_json: result.tokens || {}, finished_at: nowIso(), error: '',
-      progress_json: {
-        ...(getAgentRun(run.id)?.progress || {}), sessions: result.sessions || 1,
-        checkpoint: result.checkpoint || null, meaningful: true,
-        last_progress_at: nowIso(), target: active.worktree, branch: active.branch || run.branch,
-      },
-    });
-    updateProjectTask(task.id, {
-      status: 'REVIEW', result_md: result.text, branch: active.branch || run.branch,
-      changed_files_json: committed.changedFiles, released_sha: committed.commitSha,
-    });
-    log('agent', `Изменения готовы в ${active.branch || run.branch}; commit ${committed.commitSha.slice(0, 12)}. Preview не опубликован.`);
-    return { run: getAgentRun(run.id), task: getProjectTask(task.id), worktree: active, changedFiles: committed.changedFiles, diffStat: after.diffStat };
-  } catch (err) {
-    let finalError = err;
-    if (sourceBefore) {
-      try {
-        const sourceAfter = await inspectRepo(repo.repo_path);
-        if (sourceAfter.head !== sourceBefore.head || sourceAfter.dirty !== sourceBefore.dirty || sourceAfter.status !== sourceBefore.status) {
-          finalError = Object.assign(new Error('AI изменил source-репозиторий за пределами разрешённого worktree. Результат не принят; source требует проверки владельцем.'), { code: 'SCOPE_VIOLATION' });
-        }
-      } catch { /* preserve the original execution error */ }
-    }
-    let salvageFiles = [];
-    if (active?.worktree) {
-      try { salvageFiles = (await statusWorktree(active.worktree, active.baseHead || run.base_sha || '')).files; } catch { /* keep original error */ }
-    }
-    const currentRun = getAgentRun(run.id);
-    updateAgentRun(run.id, {
-      status: finalError.code === 'STOPPED' ? 'STOPPED' : 'ERROR', pid: 0,
-      error: finalError.message, branch: active?.branch || run.branch, worktree: active?.worktree || run.worktree,
-      changed_files_json: salvageFiles, finished_at: nowIso(),
-      progress_json: {
-        ...(currentRun?.progress || {}), sessions: finalError.sessions || currentRun?.progress?.sessions || 0,
-        lastError: finalError.message, lastErrorCode: finalError.code || 'ERROR', last_progress_at: nowIso(),
-        changedCount: salvageFiles.length, files: salvageFiles.map((f) => f.path),
-        target: active?.worktree || run.worktree, branch: active?.branch || run.branch,
-        checkpoint: finalError.checkpoint || currentRun?.progress?.checkpoint || null,
-      },
-    });
-    updateProjectTask(task.id, { status: 'APPROVED', branch: active?.branch || run.branch, changed_files_json: salvageFiles });
-    throw finalError;
+  return { run: withPlan(runView(run)), task: getProjectTask(run.task_id), preview: getWorktreePreview(runId) };
+}
+
+function launchAgentAttempt(res, run, options, payload) {
+  let attemptId;
+  try { attemptId = reserveAttempt(run, options); }
+  catch (error) {
+    if (run.status === 'QUEUED') updateAgentRun(run.id, { status: 'ERROR', error: error.message, finished_at: nowIso() });
+    json(res, 409, { error: error.message }); return;
   }
+  const child = spawn(process.execPath, [fileURLToPath(new URL('./agent-worker.js', import.meta.url))], {
+    detached: true, stdio: ['pipe', 'ignore', 'ignore'],
+  });
+  child.once('error', (error) => {
+    updateAgentRun(run.id, { status: 'ERROR', error: 'Не удалось запустить исполнитель Studio.', finished_at: nowIso() });
+    finishAttempt(attemptId, 'error', { error: error.message });
+  });
+  child.stdin.on('error', () => { /* an unclaimed attempt remains visible and fenced */ });
+  child.stdin.end(JSON.stringify({ ...payload, attemptId, resumed: Boolean(options.resume) }));
+  child.unref();
+  json(res, 202, { ...runSnapshot(run.id), jobId: attemptId, runId: run.id, taskId: run.task_id });
+}
+
+const recoveryChecks = new Set();
+
+async function recoverAgentAttempt(run, attempt, stop) {
+  if (recoveryChecks.has(attempt.id)) return;
+  recoveryChecks.add(attempt.id);
+  try {
+    const { command, args, env } = controlledHermesCommand([
+      '--inspect-session', attempt.metrics.sessionId, '--admission', attempt.metrics.admissionId,
+      ...(stop ? ['--stop'] : []),
+    ]);
+    const { stdout } = await execFileP(command, args, { env, timeout: 26_000, maxBuffer: 256 * 1024 });
+    const terminal = stdout.split('\n').filter(Boolean).map((line) => JSON.parse(line))
+      .find((event) => event.type === 'settled' && event.confirmed === true);
+    if (!terminal) throw new Error('No matching terminal receipt');
+    let files = [];
+    if (run.phase === 'execute' && run.worktree) {
+      const worktree = await resolveSafeRunWorktree(run, getProjectRepo(run.project_id));
+      files = (await statusWorktree(worktree, run.base_sha || '')).files;
+    }
+    const stopped = terminal.outcome === 'cancelled';
+    const message = stopped ? 'Hermes подтвердил остановку после восстановления связи.'
+      : 'Hermes подтвердил завершение предыдущей попытки. Изменения доступны для проверки.';
+    const db = getDb();
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if (getAttempt(attempt.id)?.outcome !== 'unknown') { db.exec('ROLLBACK'); return; }
+      updateAgentRun(run.id, { status: stopped ? 'STOPPED' : 'ERROR', error: message, pid: 0, finished_at: nowIso(),
+        changed_files_json: files, progress_json: { ...run.progress, changedCount: files.length } });
+      if (run.phase === 'execute') updateProjectTask(run.task_id, { status: 'APPROVED', changed_files_json: files });
+      setAttemptActivity(attempt.id, null, { signal: true, metrics: { settlementConfirmed: true } });
+      finishAttempt(attempt.id, stopped ? 'stopped' : 'error', { error: stopped ? '' : message,
+        receiptTokens: { input: terminal.metrics?.input, output: terminal.metrics?.output } });
+      db.exec('COMMIT');
+    } catch (error) { db.exec('ROLLBACK'); throw error; }
+  } catch {
+    recordEvent(attempt.id, 'status', 'Hermes пока не подтвердил завершение этой попытки.');
+  } finally { recoveryChecks.delete(attempt.id); }
 }
 
 function startJob(kind, title, fn, { onLogEntry } = {}) {
@@ -765,6 +693,10 @@ const server = http.createServer(async (req, res) => {
         for (const key of ['title', 'description', 'type', 'priority', 'status']) {
           if (body[key] !== undefined) fields[key] = String(body[key]);
         }
+        const linkedRun = task.agent_run_id ? getAgentRun(task.agent_run_id) : null;
+        if (fields.status && linkedRun && runView(linkedRun, { events: false }).active) {
+          json(res, 409, { error: 'Статус задачи определяется текущей попыткой агента.' }); return;
+        }
         if (fields.status === 'APPROVED') {
           if (!task.plan_md) { json(res, 409, { error: 'Сначала подготовьте план' }); return; }
           if (task.agent_run_id) updateAgentRun(task.agent_run_id, { status: 'APPROVED', phase: 'approved' });
@@ -860,10 +792,11 @@ const server = http.createServer(async (req, res) => {
 
       if (rest === '/agent' && req.method === 'GET') {
         const cached = getAgentCapabilities('hermes');
-        const runners = await discoverRunners();
+        const runs = getAgentRuns(projectId).map((run) => withPlan(runView(run, { events: false })));
+        const watching = runs.some((run) => run.active);
+        const runners = watching && cached?.payload ? [cached.payload] : await discoverRunners();
         const hermes = runners.find((r) => r.id === 'hermes');
-        if (hermes?.connected) saveAgentCapabilities('hermes', hermes);
-        const runs = getAgentRuns(projectId);
+        if (!watching && hermes?.connected) saveAgentCapabilities('hermes', hermes);
         json(res, 200, {
           runners,
           cached_at: cached?.fetched_at || '',
@@ -887,7 +820,8 @@ const server = http.createServer(async (req, res) => {
         const body = await readBody(req);
         const repo = getProjectRepo(projectId);
         if (!repo?.repo_path) { json(res, 409, { error: 'Сначала привяжите Git-репозиторий проекта во вкладке «Память»' }); return; }
-        const active = getAgentRuns(projectId, 5).find((r) => ['PLANNING', 'EXECUTING', 'RUNNING'].includes(r.status));
+        const active = getDb().prepare(`SELECT id FROM agent_runs WHERE project_id = ?
+          AND status IN ('PLANNING','EXECUTING','STOPPING','UNCONFIRMED') LIMIT 1`).get(projectId);
         if (active) { json(res, 409, { error: `Уже выполняется run ${active.id}; дождитесь завершения или остановите его` }); return; }
         const runners = await discoverRunners();
         const hermes = runners.find((r) => r.id === 'hermes');
@@ -929,60 +863,10 @@ const server = http.createServer(async (req, res) => {
         }
         const run = createAgentRun({
           projectId, taskId: task.id, runner: 'hermes', requestedModel: String(body.model),
-          requestedEffort: String(body.effort), status: 'PLANNING', phase: 'plan', contextSha256: context.sha256,
+          requestedEffort: String(body.effort), status: 'QUEUED', phase: 'plan', contextSha256: context.sha256,
         });
-        updateProjectTask(task.id, { status: 'NEW', agent_run_id: run.id });
-        const job = startJob('agent-plan', `План AI: ${task.title}`, async (log) => {
-          const onLog = (entry) => {
-            log(entry.message);
-            const current = getAgentRun(run.id);
-            if (current) updateAgentRun(run.id, { log_json: [...current.log, entry] });
-          };
-          const onProgress = (progress) => {
-            const current = getAgentRun(run.id);
-            if (!current) return;
-            updateAgentRun(run.id, {
-              progress_json: { ...(current.progress || {}), ...progress, updated_at: nowIso() },
-            });
-          };
-          let sandbox = null;
-          try {
-            const discovery = (await discoverRunners()).find((r) => r.id === 'hermes');
-            sandbox = await createPlanSandbox({
-              repoPath: repo.repo_path, plansDir: path.join(DATA_DIR, 'plan-worktrees'), runId: run.id,
-            });
-            updateAgentRun(run.id, { worktree: sandbox.path });
-            const result = await planWithHermes({
-              discovery, model: run.requested_model, effort: run.requested_effort,
-              context: context.text, task, repoPath: repo.repo_path, planDir: sandbox.path, runId: run.id,
-              onLog, onPid: (pid) => updateAgentRun(run.id, { pid }), attachments: visionAttachments, onProgress,
-            });
-            updateAgentRun(run.id, {
-              status: 'PLANNED', phase: 'plan', pid: 0, result_md: result.text,
-              effective_model: result.effectiveModel, effective_effort: '',
-              usage_json: result.tokens || {}, finished_at: nowIso(), worktree: '',
-              progress_json: {
-                ...(getAgentRun(run.id)?.progress || {}), sessions: result.sessions || 1,
-                checkpoint: result.checkpoint || null, meaningful: true, last_progress_at: nowIso(),
-              },
-            });
-            updateProjectTask(task.id, { status: 'PLANNED', plan_md: result.text, agent_run_id: run.id });
-            return { run: getAgentRun(run.id), plan: result.text, images: result.images };
-          } catch (err) {
-            updateAgentRun(run.id, {
-              status: err.code === 'STOPPED' ? 'STOPPED' : 'ERROR', pid: 0, error: err.message, finished_at: nowIso(), worktree: '',
-              progress_json: {
-                ...(getAgentRun(run.id)?.progress || {}), sessions: err.sessions || 1,
-                checkpoint: err.checkpoint || getAgentRun(run.id)?.progress?.checkpoint || null,
-                lastError: err.message, lastErrorCode: err.code || 'ERROR', last_progress_at: nowIso(),
-              },
-            });
-            throw err;
-          } finally {
-            if (sandbox) await removePlanSandbox({ repoPath: sandbox.repoPath, path: sandbox.path });
-          }
-        });
-        json(res, 202, { jobId: job.id, runId: run.id, taskId: task.id });
+        launchAgentAttempt(res, run, { phase: 'plan', expected: ['QUEUED'] },
+          { repo, context, discovery: hermes, visionAttachments });
         return;
       }
 
@@ -994,7 +878,6 @@ const server = http.createServer(async (req, res) => {
         const task = getProjectTask(run.task_id);
         if (!task || task.project_id !== projectId) { json(res, 404, { error: 'Задача не найдена' }); return; }
         if (task.status !== 'APPROVED') { json(res, 409, { error: 'План должен быть отдельно утверждён владельцем (APPROVED)' }); return; }
-        if (isRunAlive(run.id)) { json(res, 409, { error: 'Run уже выполняется' }); return; }
         const repo = getProjectRepo(projectId);
         if (!repo?.repo_path) { json(res, 409, { error: 'Source repository не привязан' }); return; }
         const discovery = (await discoverRunners()).find((r) => r.id === 'hermes');
@@ -1006,12 +889,8 @@ const server = http.createServer(async (req, res) => {
         if (missingImages.length) { json(res, 409, { error: `Недоступны вложения: ${missingImages.map((a) => a.name).join(', ')}. Выполнение с изображениями не запущено.` }); return; }
         try { validateVisionSelection(discovery, { model: selectedModel.id, attachmentCount: visionAttachments.length }); }
         catch (err) { json(res, 409, { error: err.message, vision_required: visionAttachments.length > 0 }); return; }
-        const job = startJob('agent-execute', `Выполнение AI: ${task.title}`, async (log) => {
-          return runExecutionJob({
-            projectId, project: getProject(projectId), runId: run.id, repo, discovery, visionAttachments, log,
-          });
-        });
-        json(res, 202, { jobId: job.id, runId: run.id });
+        launchAgentAttempt(res, run, { phase: 'execute', expected: ['PLANNED', 'APPROVED'] },
+          { repo, discovery, visionAttachments });
         return;
       }
 
@@ -1019,7 +898,6 @@ const server = http.createServer(async (req, res) => {
         const body = await readBody(req);
         const run = getAgentRun(String(body.runId || ''));
         if (!run || run.project_id !== projectId) { json(res, 404, { error: 'AI run не найден' }); return; }
-        if (isRunAlive(run.id)) { json(res, 409, { error: 'Run уже выполняется' }); return; }
         if (!['ERROR', 'STOPPED'].includes(run.status)) {
           json(res, 409, { error: `Продолжить можно только остановленный или ошибочный run, сейчас ${run.status}` }); return;
         }
@@ -1035,6 +913,19 @@ const server = http.createServer(async (req, res) => {
         let worktree;
         try { worktree = await resolveSafeRunWorktree(run, repo); }
         catch (err) { json(res, 409, { error: `Сохранённый worktree недоступен: ${err.message}` }); return; }
+        {
+          // Never start a second agent on a worktree unless the first one is provably gone.
+          const refuse = (reason, code) => json(res, 409, { error: reason, code, recovery: runView(run, { events: false }).recovery });
+          const evidence = ownershipEvidence(run.id);
+          if (!evidence.ok) { refuse(evidence.reason, evidence.code); return; }
+          if (pidAlive(run.pid)) { refuse(`Процесс предыдущего запуска (PID ${run.pid}) ещё работает.`, 'PROCESS_ALIVE'); return; }
+          const scan = await worktreeProcesses(worktree);
+          if (scan.error) { refuse(scan.error, 'SCAN_FAILED'); return; }
+          if (scan.processes.length) {
+            refuse(`В рабочей копии работают процессы (${scan.processes.map((p) => `${p.command} ${p.pid}`).join(', ')}). Новая попытка не запущена.`, 'WORKTREE_BUSY');
+            return;
+          }
+        }
         const discovery = (await discoverRunners()).find((r) => r.id === 'hermes');
         let selectedModel;
         try { selectedModel = validateSelection(discovery, { model: run.requested_model, effort: run.requested_effort }); }
@@ -1044,14 +935,26 @@ const server = http.createServer(async (req, res) => {
         if (missingImages.length) { json(res, 409, { error: `Недоступны вложения: ${missingImages.map((a) => a.name).join(', ')}` }); return; }
         try { validateVisionSelection(discovery, { model: selectedModel.id, attachmentCount: visionAttachments.length }); }
         catch (err) { json(res, 409, { error: err.message, vision_required: visionAttachments.length > 0 }); return; }
-        const job = startJob('agent-execute', `Продолжение AI: ${task.title}`, async (log) => {
-          return runExecutionJob({
-            projectId, project: getProject(projectId), runId: run.id, repo, discovery, visionAttachments,
-            worktreeInfo: { worktree, branch: run.branch, baseHead: run.base_sha || '', repoPath: repo.repo_path },
-            log, resumed: true,
-          });
-        });
-        json(res, 202, { jobId: job.id, runId: run.id, resumed: true });
+        const lastAttempt = runView(run, { events: false }).attempt;
+        const resumeSession = lastAttempt?.ownership_released && lastAttempt?.metrics?.settlementConfirmed
+          ? lastAttempt.metrics.sessionId : '';
+        launchAgentAttempt(res, run, { phase: 'execute', resume: true, expected: ['STOPPED', 'ERROR'], worktree },
+          { repo, discovery, visionAttachments, resumeSession,
+            worktreeInfo: { worktree, branch: run.branch, baseHead: run.base_sha || '', repoPath: repo.repo_path } });
+        return;
+      }
+
+      const stateMatch = rest.match(/^\/agent\/runs\/([^/]+)$/);
+      if (stateMatch && req.method === 'GET') {
+        const run = getAgentRun(stateMatch[1]);
+        if (!run || run.project_id !== projectId) { json(res, 404, { error: 'AI run не найден' }); return; }
+        const snapshot = runSnapshot(run.id);
+        const query = new URL(req.url, 'http://localhost').searchParams;
+        const attemptId = query.get('attempt');
+        const attempt = snapshot.run.attempts.find((item) => item.id === attemptId);
+        if (attempt) snapshot.run.events = readEvents(attempt.id, Math.max(0, Number(query.get('after')) || 0),
+          { history: query.get('history') === '1' });
+        json(res, 200, snapshot);
         return;
       }
 
@@ -1109,23 +1012,76 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
-      if (rest === '/agent/stop' && req.method === 'POST') {
+      if (['/agent/stop', '/agent/reconcile'].includes(rest) && req.method === 'POST') {
         const body = await readBody(req);
         const run = getAgentRun(String(body.runId || ''));
         if (!run || run.project_id !== projectId) { json(res, 404, { error: 'AI run не найден' }); return; }
-        const active = ['PLANNING', 'EXECUTING'].includes(run.status);
-        const stopped = stopRun(run.id);
-        if (active) {
-          updateAgentRun(run.id, {
-            status: 'STOPPED', pid: 0, error: 'Остановлено владельцем', finished_at: nowIso(),
-            progress_json: { ...(run.progress || {}), stopped_at: nowIso(), stopped_by: 'owner' },
-          });
-          const task = run.task_id ? getProjectTask(run.task_id) : null;
-          if (task?.status === 'IN_PROGRESS') updateProjectTask(task.id, { status: 'APPROVED' });
-        } else if (stopped) {
-          updateAgentRun(run.id, { status: 'STOPPED', pid: 0, error: 'Остановлено владельцем', finished_at: nowIso() });
+        const stop = rest === '/agent/stop';
+        const view = runView(run, { events: false });
+        if (!view.attempts.length) {
+          // Run created before attempt tracking: adopt it only on positive evidence.
+          if (stop || !view.recovery.canReconcile) { json(res, 409, { error: 'Для этой попытки команда недоступна.' }); return; }
+          const proof = await verifyLegacyQuiescent(run);
+          if (!proof.ok) {
+            json(res, 409, { error: proof.reason, code: 'LEGACY_UNVERIFIED', manualRelease: true, recovery: view.recovery }); return;
+          }
+          adoptLegacyAttempt(run, { outcome: run.status === 'STOPPED' ? 'stopped' : 'error', evidence: proof.evidence, sessionIds: proof.sessionIds });
+          json(res, 202, runSnapshot(run.id));
+          return;
         }
-        json(res, 200, { run: getAgentRun(run.id), stopped: stopped || active });
+        let attempt = view.attempt;
+        const silent = attempt && !attempt.outcome && Date.now() - Date.parse(attempt.worker_seen_at) > WORKER_TIMEOUT_MS;
+        if (silent && !(await workerAlive(attempt))) {
+          claimStaleAttempt(attempt.id);
+          attempt = getAttempt(attempt.id);
+        }
+        if (attempt?.outcome === 'unknown') {
+          if (attempt.metrics.sessionId && attempt.metrics.admissionId) {
+            recordEvent(attempt.id, 'status', stop ? 'Повторно проверяю возможность прервать эту сессию.' : 'Проверяю состояние этой сессии.');
+            void recoverAgentAttempt(getAgentRun(run.id), attempt, stop);
+          } else {
+            json(res, 409, { error: 'Нет идентификаторов сессии Hermes: Studio не может подтвердить остановку агента, новый запуск заблокирован.',
+              code: 'NO_SESSION_IDS', manualRelease: true, recovery: runView(getAgentRun(run.id), { events: false }).recovery });
+            return;
+          }
+        } else if (stop && attempt && !attempt.outcome && attempt.activity !== 'finalizing') {
+          requestAttemptStop(attempt.id);
+        } else {
+          json(res, 409, { error: 'Для этой попытки команда недоступна.' }); return;
+        }
+        json(res, 202, runSnapshot(run.id));
+        return;
+      }
+
+      if (rest === '/agent/release-manual' && req.method === 'POST') {
+        // Last resort when no receipt can be read. The owner asserts; Studio still checks the machine.
+        const body = await readBody(req);
+        const run = getAgentRun(String(body.runId || ''));
+        if (!run || run.project_id !== projectId) { json(res, 404, { error: 'AI run не найден' }); return; }
+        if (body.confirm !== true) { json(res, 400, { error: 'Нужно явное подтверждение владельца.' }); return; }
+        const view = runView(run, { events: false });
+        if (!view.recovery.canManualRelease) { json(res, 409, { error: 'Для этого запуска ручное подтверждение недоступно.' }); return; }
+        const refuse = (reason) => json(res, 409, { error: reason, code: 'RELEASE_REFUSED' });
+        if (pidAlive(run.pid)) { refuse(`Процесс запуска (PID ${run.pid}) ещё работает.`); return; }
+        if (view.attempt && await workerAlive(view.attempt)) { refuse('Исполнитель Studio ещё работает.'); return; }
+        const ledger = legacySessionIds(run);
+        if (ledger.length) {
+          const sessions = hermesSessionsEnded(ledger);
+          if (sessions.open?.length) { refuse(sessions.reason); return; }
+        }
+        const scan = await worktreeProcesses(run.worktree);
+        if (scan.error) { refuse(scan.error); return; }
+        if (scan.processes.length) { refuse(`В рабочей копии работают процессы: ${scan.processes.map((p) => `${p.command} ${p.pid}`).join(', ')}.`); return; }
+        if (!view.attempts.length) {
+          adoptLegacyAttempt(run, { outcome: run.status === 'STOPPED' ? 'stopped' : 'error', source: 'owner-confirmed' });
+        } else {
+          const note = 'Владелец подтвердил, что агент не работает. Studio проверила процессы рабочей копии и сессии Hermes.';
+          if (!view.attempt.outcome) claimStaleAttempt(view.attempt.id);
+          if (!releaseAttemptManually(view.attempt.id, note)) { refuse('Состояние попытки изменилось. Обновите карточку.'); return; }
+          updateAgentRun(run.id, { status: 'ERROR', error: note, pid: 0, finished_at: nowIso() });
+          if (run.phase === 'execute') updateProjectTask(run.task_id, { status: 'APPROVED' });
+        }
+        json(res, 202, runSnapshot(run.id));
         return;
       }
 
@@ -1221,6 +1177,17 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname.startsWith('/api/jobs/') && req.method === 'GET') {
       const job = jobs.get(pathname.split('/').pop());
+      if (!job) {
+        const attempt = getAttempt(pathname.split('/').pop());
+        if (attempt) {
+          const snapshot = runSnapshot(attempt.run_id);
+          const status = attempt.outcome ? (attempt.outcome === 'done' ? 'done' : 'error') : 'running';
+          json(res, 200, { job: { id: attempt.id, status, log: readEvents(attempt.id),
+            result: status === 'done' ? { ...snapshot, plan: snapshot.run.phase === 'plan' ? snapshot.run.result_md : undefined } : null,
+            error: attempt.error, started_at: attempt.started_at, finished_at: attempt.finished_at } });
+          return;
+        }
+      }
       if (!job) { json(res, 404, { error: 'Задача не найдена' }); return; }
       json(res, 200, { job: publicJob(job) });
       return;
@@ -1281,11 +1248,10 @@ const server = http.createServer(async (req, res) => {
 });
 
 getDb();
-reconcileStaleAgentRuns().catch((err) => console.error('[agent reconcile]', err));
 reconcileRuntimes(listRuntimes()).catch((err) => console.error('[runtime reconcile]', err));
 server.listen(PORT, HOST, () => {
   console.log(`SAPUN Site Studio: http://${HOST}:${PORT}`);
-  console.log(`Данные: ${path.join(ROOT, 'data')}`);
+  console.log(`Данные: ${DATA_DIR}`);
 });
 
 async function shutdown() {
