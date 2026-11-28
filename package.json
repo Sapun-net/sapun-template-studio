@@ -22,7 +22,9 @@
     "e2e": "node tests/e2e-acceptance.mjs",
     "smoke": "node tests/e2e-acceptance.mjs",
     "agent:control:acceptance": "node tests/agent-control-acceptance.mjs",
-    "agent:hardening:acceptance": "node tests/agent-hardening-acceptance.mjs"
+    "agent:hardening:acceptance": "node tests/agent-hardening-acceptance.mjs",
+    "hermes:native": "python3 tests/hermes-native-acceptance.py",
+    "hermes:native:recovery": "python3 tests/hermes-native-recovery.py"
   },
   "dependencies": {
     "cheerio": "^1.1.2",
