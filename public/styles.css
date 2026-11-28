@@ -647,3 +647,8 @@ body.viewer-open { overflow: hidden; }
 .agent-blocked { margin: 12px 0; padding: 10px 14px; border: 1px solid #e7c98f; border-left: 4px solid #c98a1a; border-radius: 9px; background: #fffaf0; font-size: .84rem; line-height: 1.5; }
 .agent-plan-progress .plan-heading { list-style: none; margin-top: 10px; padding-top: 6px; border-top: 1px solid var(--line, #e3e0da); }
 .agent-observation small { display: block; color: var(--muted, #6b6760); font-size: .72rem; }
+
+.agent-protected { margin: 14px 0; }
+.agent-proposal { margin: 10px 0; padding: 10px 14px; border: 1px solid var(--line, #e3e0da); border-radius: 9px; background: #fff; }
+.agent-proposal pre { max-height: 360px; overflow: auto; font-size: .74rem; }
+.agent-proposal-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }

@@ -66,11 +66,24 @@ if (plan) {
   send('tool_use', { name: 'write_file', tool_call_id: 'write', input: { path: 'site/index.html' } });
   fs.appendFileSync('site/index.html', `\n<p>Попытка ${count}</p>\n`);
   send('tool_result', { name: 'write_file', tool_call_id: 'write', output: '{"verified":true}' });
-  if (prompt.includes('DISCONNECT_FIXTURE')) {
+  if (prompt.includes('PROTECTED_FIXTURE')) {
+    // An agent that follows a plan asking for a ledger entry. Prevention (read-only) is tried first, then bypassed.
+    const lock = 'docs/template-reference/TEMPLATE-LOCK.md';
+    const row = '| 2026-11-29 | Header | было | стало | замечание владельца | одобрено |\n';
+    const write = () => fs.writeFileSync(lock, fs.readFileSync(lock, 'utf8').replace('| — | — | — | — | — | — |\n', row));
+    try { write(); }
+    catch (error) {
+      fs.writeFileSync(path.join('.fixture', 'protected-blocked'), error.code);
+      fs.chmodSync(lock, 0o644);
+      write();
+    }
+    send('tool_result', { name: 'write_file', tool_call_id: 'lock', output: '{"verified":true}' });
+    if (prompt.includes('PROTECTED_FIXTURE_FAIL')) { settle('failed', 1, '', 'Тестовая ошибка после правки защищённого файла.'); }
+    else { settle('completed', 0, 'Файл обновлён и запись в журнале отклонений внесена.'); }
+  } else if (prompt.includes('DISCONNECT_FIXTURE')) {
     await pause(2400);
     process.exit(1);
-  }
-  if (count === 1) {
+  } else if (count === 1) {
     await pause(1800);
     settle('failed', 1, '', 'Тестовая ошибка после сохранения файла.');
   } else if (count === 2) {

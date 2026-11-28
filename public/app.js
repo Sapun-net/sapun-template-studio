@@ -2561,6 +2561,36 @@ function agentPlanProgress(run) {
     <span class="badge ${step.state === 'done' ? 'ok' : step.state === 'error' ? 'err' : 'accent'}">${esc(labels[step.state] || labels.manual)}</span></li>`).join('')}</ol></section>`;
 }
 
+function agentProtectedHtml(run) {
+  const info = run.protected;
+  if (!info) return '';
+  const conflicts = info.conflicts || [];
+  const proposals = info.proposals || [];
+  if (!conflicts.length && !proposals.length && !info.canRecheck) return '';
+  const statusLabel = { pending: 'Ждёт решения владельца', approved: 'Одобрено, не применено', rejected: 'Отклонено', applied: 'Применено отдельным коммитом' };
+  const decisionLabel = { proposed: 'Предложено агентом', approved: 'Одобрено', rejected: 'Отклонено', applied: 'Применено' };
+  return `<section class="agent-protected" data-agent-protected>
+    <h4>Защищённые файлы шаблона</h4>
+    <p class="hint">Агент читает ${esc((info.paths || []).join('; '))}, но не меняет их. Утверждение плана не разрешает запись: изменение сохраняется как предложение, и владелец решает отдельно по точному diff.</p>
+    ${conflicts.length ? `<div class="agent-blocked" data-protected-conflicts><strong>План просит изменить защищённый файл (${conflicts.length}).</strong>
+      <ul>${conflicts.map((item) => `<li><code>${esc(item.path)}</code> · строка ${item.line} плана · ${esc(item.intent === 'deviation_log' ? 'запись в журнале отклонений' : 'изменение правил шаблона')}<br><span class="hint">${esc(item.text)}</span></li>`).join('')}</ul>
+      <p class="hint">Агент получит запрет на запись. Если он всё же изменит файл, правка будет изъята из результата и показана ниже.</p></div>` : ''}
+    ${proposals.map((item) => `<div class="agent-proposal" data-protected-proposal="${esc(item.id)}" data-status="${esc(item.status)}">
+      <div class="agent-proposal-head"><code>${esc(item.path)}</code> <em class="badge">${esc(item.kind_label)}</em> <span class="badge ${item.status === 'rejected' ? 'err' : item.status === 'pending' ? 'accent' : 'ok'}">${esc(statusLabel[item.status] || item.status)}</span></div>
+      <details ${item.status === 'pending' ? 'open' : ''}><summary>Точный diff · sha256 ${esc(item.patch_sha256.slice(0, 12))}</summary><pre>${esc(item.patch)}</pre></details>
+      <div class="chip-row">
+        ${item.status === 'pending' ? `<button class="btn btn-accent btn-sm" data-protected-decide="approve" data-id="${esc(item.id)}" data-path="${esc(item.path)}" data-sha="${esc(item.patch_sha256)}">Одобрить именно этот diff</button>
+        <button class="btn btn-ghost btn-sm" data-protected-decide="reject" data-id="${esc(item.id)}" data-path="${esc(item.path)}" data-sha="${esc(item.patch_sha256)}">Отклонить</button>` : ''}
+        ${item.status === 'approved' && run.status === 'REVIEW' ? `<button class="btn btn-accent btn-sm" data-protected-apply="${esc(item.id)}">Применить отдельным коммитом</button>` : ''}
+      </div>
+      <ul class="agent-attempts">${(item.history || []).map((entry) => `<li><span>${dateAttempt(entry.at)} · ${esc(decisionLabel[entry.decision] || entry.decision)}${entry.note ? ` · ${esc(entry.note)}` : ''}</span></li>`).join('')}</ul>
+    </div>`).join('')}
+    ${info.canRecheck ? `<div class="agent-blocked"><strong>Результат отклонён из-за защищённого файла.</strong> Остальные правки сохранены в рабочей копии.
+      <div class="chip-row"><button class="btn btn-accent btn-sm" id="agent-recheck">Перепроверить сохранённый результат без AI</button></div>
+      <p class="hint">Studio восстановит защищённые файлы, сохранит их правки как предложения и повторно проведёт обычную проверку. Агент не запускается, токены не тратятся.</p></div>` : ''}
+  </section>`;
+}
+
 function agentAttemptHtml(run) {
   const attempt = run.attempt;
   if (!attempt) return '';
@@ -2664,6 +2694,7 @@ function agentRunHtml(run, tasks, preview = null) {
     ${canReview ? '<button class="btn btn-ghost btn-sm" id="agent-revise">Вернуть на доработку</button><button class="btn btn-accent btn-sm" id="agent-accept">Одобрить работу</button>' : ''}
       ${canApply ? '<button class="btn btn-accent btn-sm" id="agent-apply">Применить в исходный проект</button>' : ''}
     </div>
+    ${agentProtectedHtml(run)}
     ${agentPlanProgress(run)}
     ${agentJournalHtml(run)}
     ${isSuccessfulResult ? agentCompletionReportHtml(run, task) : ''}
@@ -2823,8 +2854,34 @@ function bindAgentRun(project, runId, startPlan) {
   });
   document.querySelectorAll('[data-agent-resume]').forEach((button) =>
     button.addEventListener('click', () => agentCommand('resume', button)));
+  document.querySelectorAll('[data-protected-decide]').forEach((button) => button.addEventListener('click', async () => {
+    const approve = button.dataset.protectedDecide === 'approve';
+    if (approve && !window.confirm(`Одобрить именно этот diff для ${button.dataset.path}? Одобрение не меняет файл само: применение выполняется отдельным действием.`)) return;
+    button.disabled = true;
+    try {
+      const snapshot = await api(`/api/projects/${project.id}/agent/protected/${button.dataset.id}/decide`, { method: 'POST',
+        body: { decision: button.dataset.protectedDecide, path: button.dataset.path, patchSha256: button.dataset.sha } });
+      applyAgentSnapshot(project, snapshot, startPlan);
+    } catch (err) { button.disabled = false; toast(err.message, true); }
+  }));
+  document.querySelectorAll('[data-protected-apply]').forEach((button) => button.addEventListener('click', async () => {
+    button.disabled = true;
+    try {
+      applyAgentSnapshot(project, await api(`/api/projects/${project.id}/agent/protected/${button.dataset.protectedApply}/apply`, { method: 'POST', body: {} }), startPlan);
+      toast('Одобренное изменение применено отдельным коммитом');
+    } catch (err) { button.disabled = false; toast(err.message, true); }
+  }));
+  $('#agent-recheck')?.addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      applyAgentSnapshot(project, await api(`/api/projects/${project.id}/agent/runs/${runId}/recheck`, { method: 'POST', body: {} }), startPlan);
+      toast('Результат перепроверен без AI');
+    } catch (err) { button.disabled = false; toast(err.message, true); }
+  });
   $('#agent-approve')?.addEventListener('click', async () => {
     const run = current();
+    if (run.protected?.conflicts?.length && !window.confirm('План просит изменить защищённые файлы шаблона. Утверждение НЕ разрешает такую запись: агент получит запрет, а его предложение вы рассмотрите отдельно. Утвердить план?')) return;
     try { await api(`/api/projects/${project.id}/tasks/${run.task_id}`, { method: 'PATCH', body: { status: 'APPROVED' } }); toast('План утверждён'); await routeFresh(); }
     catch (err) { toast(err.message, true); }
   });

@@ -3,6 +3,8 @@ import { spawn } from 'node:child_process';
 import { reserveAttempt, getAttempt, finishAttempt, runView, requestAttemptStop, readEvents, recordEvent, setAttemptActivity,
   ownershipEvidence, claimStaleAttempt, adoptLegacyAttempt, releaseAttemptManually, WORKER_TIMEOUT_MS } from './agent-state.js';
 import { approvedPlanSteps } from './plan-tracking.js';
+import { finalizeExecution } from './execution-finalize.js';
+import { planProtectedConflicts, getProposals, getProposal, decideProposal, applyProposal, PROTECTED_ERROR, PROTECTED_DESCRIPTION } from './protected-files.js';
 import { pidAlive, workerAlive, worktreeProcesses, verifyLegacyQuiescent, hermesSessionsEnded, legacySessionIds } from './agent-quiescence.js';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -136,9 +138,23 @@ function withPlan(view) {
   return { ...view, progress: { ...view.progress, planSteps } };
 }
 
+// Protected template files: conflicts in the plan, owner proposals and whether a saved result can be rechecked without AI.
+function withProtected(view) {
+  const task = getProjectTask(view.task_id);
+  const plan = task?.plan_md || (['PLANNED', 'APPROVED'].includes(view.status) ? view.result_md : '');
+  const rejectedByGuard = view.status === 'ERROR' && String(view.phase || '').toLowerCase() === 'execute'
+    && (view.progress?.lastErrorCode === 'PROTECTED_FILE' || PROTECTED_ERROR.test(view.error || view.progress?.lastError || ''));
+  return { ...view, protected: {
+    paths: PROTECTED_DESCRIPTION, conflicts: planProtectedConflicts(plan), proposals: getProposals(view.id),
+    canRecheck: rejectedByGuard && view.recovery?.canResume === true && task?.status === 'APPROVED' && Boolean(view.worktree),
+  } };
+}
+
+const decorateRun = (view) => withProtected(withPlan(view));
+
 function runSnapshot(runId) {
   const run = getAgentRun(runId);
-  return { run: withPlan(runView(run)), task: getProjectTask(run.task_id), preview: getWorktreePreview(runId) };
+  return { run: decorateRun(runView(run)), task: getProjectTask(run.task_id), preview: getWorktreePreview(runId) };
 }
 
 function launchAgentAttempt(res, run, options, payload) {
@@ -162,6 +178,7 @@ function launchAgentAttempt(res, run, options, payload) {
 }
 
 const recoveryChecks = new Set();
+const rechecking = new Set();
 
 async function recoverAgentAttempt(run, attempt, stop) {
   if (recoveryChecks.has(attempt.id)) return;
@@ -792,7 +809,7 @@ const server = http.createServer(async (req, res) => {
 
       if (rest === '/agent' && req.method === 'GET') {
         const cached = getAgentCapabilities('hermes');
-        const runs = getAgentRuns(projectId).map((run) => withPlan(runView(run, { events: false })));
+        const runs = getAgentRuns(projectId).map((run) => decorateRun(runView(run, { events: false })));
         const watching = runs.some((run) => run.active);
         const runners = watching && cached?.payload ? [cached.payload] : await discoverRunners();
         const hermes = runners.find((r) => r.id === 'hermes');
@@ -1082,6 +1099,57 @@ const server = http.createServer(async (req, res) => {
           if (run.phase === 'execute') updateProjectTask(run.task_id, { status: 'APPROVED' });
         }
         json(res, 202, runSnapshot(run.id));
+        return;
+      }
+
+      const protectedMatch = rest.match(/^\/agent\/protected\/([^/]+)\/(decide|apply)$/);
+      if (protectedMatch && req.method === 'POST') {
+        const proposal = getProposal(protectedMatch[1]);
+        if (!proposal || proposal.project_id !== projectId) { json(res, 404, { error: 'Предложение не найдено' }); return; }
+        const body = await readBody(req);
+        try {
+          if (protectedMatch[2] === 'decide') {
+            decideProposal(proposal.id, { decision: String(body.decision || ''), patchSha256: String(body.patchSha256 || ''),
+              path: String(body.path || ''), note: String(body.note || '') });
+          } else {
+            const run = getAgentRun(proposal.run_id);
+            if (run?.status !== 'REVIEW') { json(res, 409, { error: 'Применять решение можно к результату, который ждёт проверки (REVIEW).' }); return; }
+            const worktree = await resolveSafeRunWorktree(run, getProjectRepo(projectId));
+            const { commit } = await applyProposal(proposal.id, worktree);
+            const state = await statusWorktree(worktree, run.base_sha || '');
+            updateAgentRun(run.id, { commit_sha: commit, changed_files_json: state.files });
+            updateProjectTask(run.task_id, { released_sha: commit, changed_files_json: state.files });
+          }
+        } catch (error) { json(res, error.status || 409, { error: error.message }); return; }
+        json(res, 200, runSnapshot(proposal.run_id));
+        return;
+      }
+
+      const recheckMatch = rest.match(/^\/agent\/runs\/([^/]+)\/recheck$/);
+      if (recheckMatch && req.method === 'POST') {
+        const run = getAgentRun(recheckMatch[1]);
+        if (!run || run.project_id !== projectId) { json(res, 404, { error: 'AI run не найден' }); return; }
+        const view = decorateRun(runView(run, { events: false }));
+        if (!view.protected.canRecheck) {
+          json(res, 409, { error: 'Перепроверка без AI недоступна: запуск не отклонён из-за защищённого файла или завершение агента не доказано.', recovery: view.recovery }); return;
+        }
+        if (rechecking.has(run.id)) { json(res, 409, { error: 'Перепроверка уже выполняется.' }); return; }
+        rechecking.add(run.id);
+        try {
+          const repo = getProjectRepo(projectId);
+          const worktree = await resolveSafeRunWorktree(run, repo);
+          if (pidAlive(run.pid)) { json(res, 409, { error: `Процесс запуска (PID ${run.pid}) ещё работает.` }); return; }
+          const scan = await worktreeProcesses(worktree);
+          if (scan.error || scan.processes.length) { json(res, 409, { error: scan.error || 'В рабочей копии работают процессы. Перепроверка отложена.' }); return; }
+          const task = getProjectTask(run.task_id);
+          await finalizeExecution({
+            run, task, project: getProject(projectId), worktree, branch: run.branch, baseHead: run.base_sha || '', recheck: true,
+            resultText: 'Сохранённый результат перепроверен без повторного запуска AI: защищённые файлы изъяты и сохранены как предложения владельцу. Исходный отчёт агента Studio не сохранила.',
+            sessions: Number(run.progress?.sessions) || 1, checkpoint: run.progress?.checkpoint || null,
+          });
+        } catch (error) { json(res, 409, { error: error.message }); return; }
+        finally { rechecking.delete(run.id); }
+        json(res, 200, runSnapshot(run.id));
         return;
       }
 

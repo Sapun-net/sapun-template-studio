@@ -3,8 +3,10 @@ import { realpath } from 'node:fs/promises';
 import { getAgentRun, getProject, getProjectTask, updateAgentRun, updateProjectTask } from './db.js';
 import { getAttempt, attemptHeartbeat, finishAttempt, setAttemptActivity, recordEvent, setAttemptWorktree } from './agent-state.js';
 import { planWithHermes, executeWithHermes, stopRun } from './agent-runner.js';
-import { inspectRepo, buildAgentContext, updateMemoryAfterTask } from './project-memory.js';
-import { createWorktree, createPlanSandbox, removePlanSandbox, statusWorktree, commitWorktree } from './worktree.js';
+import { inspectRepo, buildAgentContext } from './project-memory.js';
+import { finalizeExecution } from './execution-finalize.js';
+import { lockProtectedFiles } from './protected-files.js';
+import { createWorktree, createPlanSandbox, removePlanSandbox, statusWorktree } from './worktree.js';
 import { sanitizeDiagnostic } from './hermes-stream.js';
 import { approvedPlanSteps, updatePlanSteps } from './plan-tracking.js';
 import { DATA_DIR, nowIso } from './util.js';
@@ -63,6 +65,7 @@ async function runExecutionJob({ projectId, project, runId, repo, discovery, vis
   if (!task) throw new Error('Задача не найдена');
   let active = worktreeInfo;
   let sourceBefore = null;
+  let unlockProtected = async () => {};
   try {
     if (!active) {
       active = await createWorktree({
@@ -89,6 +92,7 @@ async function runExecutionJob({ projectId, project, runId, repo, discovery, vis
     const context = await buildAgentContext({ project, repoPath: repo.repo_path, task });
     sourceBefore = await inspectRepo(repo.repo_path);
     const { onLog, onProgress } = callbacks(runId, attemptId, active.worktree);
+    unlockProtected = await lockProtectedFiles(active.worktree);
     const result = await executeWithHermes({
       discovery, model: run.requested_model, effort: run.requested_effort,
       context: context.text, task, plan: task.plan_md || run.result_md, worktree: active.worktree, baseHead,
@@ -96,42 +100,23 @@ async function runExecutionJob({ projectId, project, runId, repo, discovery, vis
       initialSessions: Number(progressBase.sessions) || 0,
       initialHandoff: progressBase.checkpoint || null, control,
     });
+    await unlockProtected();
     setAttemptActivity(attemptId, 'finalizing');
     const sourceAfter = await inspectRepo(repo.repo_path);
     if (sourceAfter.head !== sourceBefore.head || sourceAfter.dirty !== sourceBefore.dirty || sourceAfter.status !== sourceBefore.status) {
       throw Object.assign(new Error('AI изменил source-репозиторий за пределами разрешённого worktree. Результат не принят; source требует проверки владельцем.'), { code: 'SCOPE_VIOLATION' });
     }
-    const afterAgent = await statusWorktree(active.worktree, baseHead);
-    if (afterAgent.files.some((f) => /TEMPLATE-LOCK\.md/i.test(f.path))) {
-      throw new Error('Защищённый TEMPLATE-LOCK.md изменён агентом. Изменение не принято; требуется отдельное решение владельца.');
-    }
-    const changedBeforeMemory = afterAgent.files;
-    if (!changedBeforeMemory.length && afterAgent.head === baseHead) {
-      throw new Error('Агент завершился, но не изменил ни одного файла. Задача не считается выполненной.');
-    }
-    await updateMemoryAfterTask({
-      repoPath: active.worktree, project, task: { ...task, status: 'REVIEW' }, run: { ...run, ...active },
-      changedFiles: changedBeforeMemory.map((f) => f.path), commitSha: '', summary: result.text.slice(0, 4000),
-    });
-    const committed = await commitWorktree(active.worktree, `studio: ${task.title}`, baseHead);
-    const after = await statusWorktree(active.worktree, baseHead);
-    updateAgentRun(run.id, {
-      status: 'REVIEW', phase: 'review', pid: 0, result_md: result.text,
-      effective_model: getAgentRun(run.id)?.effective_model || result.effectiveModel, changed_files_json: committed.changedFiles,
-      commit_sha: committed.commitSha, usage_json: result.tokens || {}, finished_at: nowIso(), error: '',
-      progress_json: {
-        ...(getAgentRun(run.id)?.progress || {}), sessions: result.sessions || 1,
-        checkpoint: result.checkpoint || null, meaningful: true,
-        last_progress_at: nowIso(), target: active.worktree, branch: active.branch || run.branch,
-      },
-    });
-    updateProjectTask(task.id, {
-      status: 'REVIEW', result_md: result.text, branch: active.branch || run.branch,
-      changed_files_json: committed.changedFiles, released_sha: committed.commitSha,
+    const { committed, after, proposals } = await finalizeExecution({
+      run, task, project, worktree: active.worktree, branch: active.branch || run.branch, baseHead,
+      resultText: result.text, effectiveModel: result.effectiveModel, tokens: result.tokens || {},
+      sessions: result.sessions || 1, checkpoint: result.checkpoint || null,
+      onProtected: (items) => recordEvent(attemptId, 'status',
+        `Агент попытался изменить защищённые файлы (${items.map((item) => item.path).join(', ')}). Изменения не включены в результат и сохранены для решения владельца.`),
     });
     log('agent', `Изменения готовы в ${active.branch || run.branch}; commit ${committed.commitSha.slice(0, 12)}. Preview не опубликован.`);
     return { run: getAgentRun(run.id), task: getProjectTask(task.id), worktree: active, changedFiles: committed.changedFiles, diffStat: after.diffStat };
   } catch (err) {
+    await unlockProtected();
     let finalError = err;
     if (sourceBefore && err.code !== 'UNCONFIRMED') {
       try {
