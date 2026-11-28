@@ -23,10 +23,15 @@ import { buildWorkspace } from './builder.js';
 import { runFidelityReview } from './fidelity.js';
 import { serveDir } from './static-preview.js';
 import { describeRuntime, startRuntime, stopRuntime, restartRuntime, reconcileRuntimes, stopAllRuntimes } from './runtime.js';
-import { discoverRunners, validateSelection, planWithHermes, executeWithHermes, stopRun, isRunAlive } from './agent-runner.js';
+import { discoverRunners, validateSelection, validateVisionSelection, planWithHermes, executeWithHermes, stopRun, isRunAlive } from './agent-runner.js';
 import { inspectRepo, ensureProjectMemory, readProjectMemory, buildAgentContext, updateMemoryAfterTask, recordReleaseMemory } from './project-memory.js';
 import { createWorktree, createPlanSandbox, removePlanSandbox, statusWorktree, commitWorktree, integrateWorktree } from './worktree.js';
 import { startWorktreePreview, stopWorktreePreview, getWorktreePreview, listWorktreePreviews, stopAllWorktreePreviews } from './worktree-preview.js';
+import {
+  addTaskAttachment, updateTaskAttachmentComment, removeTaskAttachment, readTaskAttachment,
+  resolveVisionAttachments, attachmentApiUrl,
+  MAX_ATTACHMENT_BYTES,
+} from './attachments.js';
 import {
   DATA_DIR, ROOT, PUBLIC_DIR, DOWNLOAD_DIR, downloadFile, ensureDir, id, nowIso, sha256File, logStep, execFileP,
 } from './util.js';
@@ -36,6 +41,7 @@ const HOST = process.env.HOST || '127.0.0.1';
 const jobs = new Map();
 const previewServers = new Map();
 const MAX_BODY = 2 * 1024 * 1024;
+const MAX_ATTACHMENT_BODY = Math.ceil(MAX_ATTACHMENT_BYTES * 1.4) + 64 * 1024;
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -49,13 +55,13 @@ function json(res, code, data) {
   res.end(body);
 }
 
-function readBody(req) {
+function readBody(req, maxBytes = MAX_BODY) {
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks = [];
     req.on('data', (c) => {
       size += c.length;
-      if (size > MAX_BODY) { reject(new Error('Тело запроса слишком большое')); req.destroy(); return; }
+      if (size > maxBytes) { reject(new Error('Тело запроса слишком большое')); req.destroy(); return; }
       chunks.push(c);
     });
     req.on('end', () => {
@@ -477,10 +483,77 @@ const server = http.createServer(async (req, res) => {
           description,
           type: String(body.type || 'improvement'),
           priority: String(body.priority || 'normal'),
-          attachments: Array.isArray(body.attachments) ? body.attachments : [],
+          attachments: [],
         });
         json(res, 201, { task, project: getProject(projectId) });
         return;
+      }
+
+      const taskAttachmentsMatch = rest.match(/^\/tasks\/([^/]+)\/attachments$/);
+      if (taskAttachmentsMatch && req.method === 'POST') {
+        const task = getProjectTask(taskAttachmentsMatch[1]);
+        if (!task || task.project_id !== projectId) { json(res, 404, { error: 'Задача не найдена' }); return; }
+        const body = await readBody(req, MAX_ATTACHMENT_BODY);
+        try {
+          const saved = await addTaskAttachment({
+            projectId, taskId: task.id, task,
+            fileName: body.fileName,
+            mimeType: body.mimeType,
+            dataBase64: body.dataBase64,
+            comment: body.comment,
+          });
+          const updated = updateProjectTask(task.id, { attachment_json: saved.attachments });
+          json(res, 201, {
+            task: updated,
+            attachment: { ...saved.attachment, url: attachmentApiUrl(projectId, task.id, saved.attachment.id) },
+          });
+        } catch (err) {
+          const code = ['ATTACHMENT_LIMIT', 'ATTACHMENT_TYPE', 'ATTACHMENT_MIME', 'ATTACHMENT_TOO_LARGE', 'ATTACHMENT_EMPTY', 'ATTACHMENT_BASE64', 'ATTACHMENT_HEIC'].includes(err.code) ? 400 : 409;
+          json(res, code, { error: err.message });
+        }
+        return;
+      }
+
+      const taskAttachmentMatch = rest.match(/^\/tasks\/([^/]+)\/attachments\/([^/]+)$/);
+      if (taskAttachmentMatch) {
+        const task = getProjectTask(taskAttachmentMatch[1]);
+        if (!task || task.project_id !== projectId) { json(res, 404, { error: 'Задача не найдена' }); return; }
+        const attachmentId = taskAttachmentMatch[2];
+        if (req.method === 'GET') {
+          try {
+            const { attachment, file, size } = await readTaskAttachment({ projectId, taskId: task.id, task, attachmentId });
+            const fallback = String(attachment.name || 'screenshot').replace(/[^\x20-\x7e]/g, '_').replace(/["\\\r\n]/g, '_');
+            res.writeHead(200, {
+              'content-type': attachment.mime,
+              'content-length': size,
+              'cache-control': 'private, max-age=60',
+              'x-content-type-options': 'nosniff',
+              'content-disposition': `inline; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(attachment.name)}`,
+            });
+            fs.createReadStream(file).pipe(res);
+          } catch (err) { json(res, 404, { error: err.message }); }
+          return;
+        }
+        if (req.method === 'PATCH') {
+          const body = await readBody(req);
+          try {
+            const updatedAttachment = await updateTaskAttachmentComment({ task, attachmentId, comment: body.comment });
+            const updated = updateProjectTask(task.id, { attachment_json: updatedAttachment.attachments });
+            json(res, 200, {
+              task: updated,
+              attachment: { ...updatedAttachment.attachment, url: attachmentApiUrl(projectId, task.id, attachmentId) },
+            });
+          } catch (err) { json(res, 404, { error: err.message }); }
+          return;
+        }
+        if (req.method === 'DELETE') {
+          try {
+            const removed = await removeTaskAttachment({ projectId, taskId: task.id, task, attachmentId });
+            const updated = updateProjectTask(task.id, { attachment_json: removed.attachments });
+            json(res, 200, { task: updated, removed: removed.removed });
+          } catch (err) { json(res, err.code === 'ATTACHMENT_NOT_FOUND' ? 404 : 409, { error: err.message }); }
+          return;
+        }
       }
 
       const taskMatch = rest.match(/^\/tasks\/([^/]+)$/);
@@ -618,8 +691,9 @@ const server = http.createServer(async (req, res) => {
         if (active) { json(res, 409, { error: `Уже выполняется run ${active.id}; дождитесь завершения или остановите его` }); return; }
         const runners = await discoverRunners();
         const hermes = runners.find((r) => r.id === 'hermes');
+        let selectedModel;
         try {
-          validateSelection(hermes, { model: String(body.model || ''), effort: String(body.effort || '') });
+          selectedModel = validateSelection(hermes, { model: String(body.model || ''), effort: String(body.effort || '') });
         } catch (err) { json(res, 409, { error: err.message, runners }); return; }
         let task = body.taskId ? getProjectTask(String(body.taskId)) : null;
         if (task && task.project_id !== projectId) { json(res, 404, { error: 'Задача не найдена' }); return; }
@@ -637,6 +711,15 @@ const server = http.createServer(async (req, res) => {
             type: String(body.type || 'improvement'), priority: String(body.priority || 'normal'),
           });
         }
+        const visionAttachments = await resolveVisionAttachments({ projectId, taskId: task.id, task });
+        const missingImages = visionAttachments.filter((a) => a.missing);
+        if (missingImages.length) {
+          json(res, 409, { error: `Недоступны вложения: ${missingImages.map((a) => a.name).join(', ')}. План с изображениями не запущен.` });
+          return;
+        }
+        try {
+          validateVisionSelection(hermes, { model: selectedModel.id, attachmentCount: visionAttachments.length });
+        } catch (err) { json(res, 409, { error: err.message, vision_required: visionAttachments.length > 0 }); return; }
         let context;
         try { context = await buildAgentContext({ project, repoPath: repo.repo_path, task }); }
         catch (err) { json(res, 409, { error: err.message }); return; }
@@ -665,7 +748,7 @@ const server = http.createServer(async (req, res) => {
             const result = await planWithHermes({
               discovery, model: run.requested_model, effort: run.requested_effort,
               context: context.text, task, repoPath: repo.repo_path, planDir: sandbox.path, runId: run.id,
-              onLog, onPid: (pid) => updateAgentRun(run.id, { pid }),
+              onLog, onPid: (pid) => updateAgentRun(run.id, { pid }), attachments: visionAttachments,
             });
             updateAgentRun(run.id, {
               status: 'PLANNED', phase: 'plan', pid: 0, result_md: result.text,
@@ -673,7 +756,7 @@ const server = http.createServer(async (req, res) => {
               usage_json: result.tokens || {}, finished_at: nowIso(), worktree: '',
             });
             updateProjectTask(task.id, { status: 'PLANNED', plan_md: result.text, agent_run_id: run.id });
-            return { run: getAgentRun(run.id), plan: result.text };
+            return { run: getAgentRun(run.id), plan: result.text, images: result.images };
           } catch (err) {
             updateAgentRun(run.id, { status: err.code === 'STOPPED' ? 'STOPPED' : 'ERROR', pid: 0, error: err.message, finished_at: nowIso(), worktree: '' });
             throw err;
@@ -697,8 +780,14 @@ const server = http.createServer(async (req, res) => {
         const repo = getProjectRepo(projectId);
         if (!repo?.repo_path) { json(res, 409, { error: 'Source repository не привязан' }); return; }
         const discovery = (await discoverRunners()).find((r) => r.id === 'hermes');
-        try { validateSelection(discovery, { model: run.requested_model, effort: run.requested_effort }); }
+        let selectedModel;
+        try { selectedModel = validateSelection(discovery, { model: run.requested_model, effort: run.requested_effort }); }
         catch (err) { json(res, 409, { error: err.message }); return; }
+        const visionAttachments = await resolveVisionAttachments({ projectId, taskId: task.id, task });
+        const missingImages = visionAttachments.filter((a) => a.missing);
+        if (missingImages.length) { json(res, 409, { error: `Недоступны вложения: ${missingImages.map((a) => a.name).join(', ')}. Выполнение с изображениями не запущено.` }); return; }
+        try { validateVisionSelection(discovery, { model: selectedModel.id, attachmentCount: visionAttachments.length }); }
+        catch (err) { json(res, 409, { error: err.message, vision_required: visionAttachments.length > 0 }); return; }
         const job = startJob('agent-execute', `Выполнение AI: ${task.title}`, async (log) => {
           let worktreeInfo = null;
           try {
@@ -720,7 +809,7 @@ const server = http.createServer(async (req, res) => {
             const result = await executeWithHermes({
               discovery, model: run.requested_model, effort: run.requested_effort,
               context: context.text, task, plan: run.result_md, worktree: worktreeInfo.worktree,
-              runId: run.id, onLog, onPid: (pid) => updateAgentRun(run.id, { pid }),
+              runId: run.id, onLog, onPid: (pid) => updateAgentRun(run.id, { pid }), attachments: visionAttachments,
             });
             const afterAgent = await statusWorktree(worktreeInfo.worktree, worktreeInfo.baseHead);
             if (afterAgent.files.some((f) => /TEMPLATE-LOCK\.md/i.test(f.path))) {

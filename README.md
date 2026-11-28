@@ -24,6 +24,7 @@
 - **Локальный запуск одной кнопкой** — вкладка «Проект» определяет стек (`Next.js`, `Vite`, статический HTML) и показывает кнопку **«Запустить проект»**. Студия сама устанавливает зависимости в изолированную папку проекта, поднимает сервер на свободном локальном порту и ждёт реальный HTTP 200. При первом запуске владелец однократно подтверждает установку сторонних зависимостей; после запуска доступны «Открыть сайт», «Остановить», «Перезапустить», статус и журнал с понятной ошибкой. Запись runtime и порт сохраняются в SQLite; после перезапуска студии состояние сверяется с реальным процессом, а остановленный сайт можно снова поднять той же кнопкой.
 - **Visual Fidelity Review** — реальные браузерные снимки reference vs implemented на 1440/390, структурные метрики + пиксельный tile diff, статусы `MATCH / DEVIATION / BLOCKED`.
 - **AI Agent Control + память проекта** — вкладки «Задачи», «Память» и «AI-разработчик»: реальные локальные исполнители (Hermes + DeepSeek приоритетно; Codex/Claude показываются честно как не подключённые), реальный каталог моделей и поддерживаемые уровни усилия, plan-first, ручное утверждение, отдельный Git worktree, журнал, changed files, preview ветки и запись памяти в `docs/project-memory/` Git-репозитория проекта.
+- **Голосовые замечания и скриншоты в задачах** — микрофон в описании задачи на вкладках «Задачи» и «AI-разработчик» (Web Speech API Chrome, `ru-RU`, редактируемый текст, остановка и явные ошибки); несколько PNG/JPEG/WebP через выбор файлов, drag-and-drop и Cmd+V, с миниатюрой, подписью и удалением. Вложения сохраняются в SQLite и на диске, переживают перезагрузку Studio и передаются в Hermes только через реальный `vision_analyze`; модель без vision блокируется, а план без успешного анализа каждого файла отклоняется.
 - **Локальное хранение** — SQLite, проекты и решения переживают перезапуск приложения.
 
 ![Галерея шаблонов](docs/screenshots/02-templates.png)
@@ -80,6 +81,7 @@ src/server.js           HTTP API + job runner + media/site routes
 src/brief.js            разбор брифа и score кандидатов
 src/search/             оркестратор + адаптеры источников
 src/screenshots.js      реальные снимки и discovery страниц
+src/attachments.js      вложения задач: валидация, файлы, подписи, vision-пути
 src/preview.js          проверка демо, readiness и понятные статусы
 src/static-preview.js   безопасная статическая раздача
 src/runtime.js          локальный runtime: стек, consent, install, порт, процесс, health, stop/restart
@@ -148,6 +150,14 @@ GET  /api/jobs/:jobId
 
 Во вкладке **«Задачи»** создаётся задача обычным языком. Во вкладке **«AI-разработчик»**:
 
+### Голос и скриншоты
+
+В описании задачи на обеих вкладках есть кнопка **«🎙 Надиктовать»**. В Chrome на Mac она запускает `SpeechRecognition` с `lang=ru-RU`; распознанный final-текст добавляется в конец существующего описания и остаётся обычным редактируемым текстом. Повторное нажатие останавливает запись; ошибки доступа к микрофону, отсутствия речи и сети показываются рядом с кнопкой. Открытие вкладки и диктовка не запускают AI. Для сохранения без запуска AI используйте **«Сохранить черновик»**. Если браузерный API недоступен, интерфейс предлагает системную диктовку macOS.
+
+К задаче можно прикрепить до 10 скриншотов PNG, JPEG или WebP (до 10 МиБ каждый) через выбор файлов, drag-and-drop или Cmd+V в карточке/описании задачи. У каждого снимка есть миниатюра, подпись и удаление. Метаданные и файлы сохраняются в `DATA_DIR/attachments/<project>/<task>/` и переживают перезагрузку Studio.
+
+При планировании Hermes получает реальные изображения через поддерживаемый инструмент **`vision_analyze`** для каждого файла; это нативный vision-путь Hermes, а не передача одних путей. Gateway CLI Hermes намеренно не принимает TUI-only `--image`, поэтому Studio не использует его и не имитирует анализ. Модель без `supports_vision` для задачи со скриншотами блокируется (`409`), а план отклоняется, если в журнале нет успешного `vision_analyze` для каждого вложения. `DeepSeek-V4.1-Flash` (`deepseek-flash`) в текущем каталоге поддерживает vision; `DeepSeek-V4-Pro` — нет.
+
 1. Discovery читает установленный Hermes (`hermes --version`), его конфигурацию, наличие ключа DeepSeek и реальный `/models`. Codex CLI и Claude Code определяются как установленные, но без реализованного адаптера показываются **«Не подключён / адаптер не реализован»**.
 2. Модели и `effort` приходят из ответа DeepSeek, а не из захардкоженного списка. Если у модели нет `supported_levels`, UI показывает **«Не поддерживается»**.
 3. **«Подготовить план»** — единственный AI-вызов до утверждения. План сохраняется в задаче. Открытие страницы не вызывает модель.
@@ -167,6 +177,8 @@ GET  /api/projects/:id/memory            POST /api/projects/:id/memory/init
 GET  /api/projects/:id/permissions       PATCH /api/projects/:id/permissions
 GET  /api/projects/:id/tasks             POST /api/projects/:id/tasks
 PATCH /api/projects/:id/tasks/:taskId    POST /api/projects/:id/tasks/:taskId/apply
+POST /api/projects/:id/tasks/:taskId/attachments
+GET|PATCH|DELETE /api/projects/:id/tasks/:taskId/attachments/:attachmentId
 GET  /api/projects/:id/agent             POST /api/projects/:id/agent/discover
 POST /api/projects/:id/agent/plan        POST /api/projects/:id/agent/execute
 POST /api/projects/:id/agent/stop        POST /api/projects/:id/agent/preview
@@ -201,7 +213,7 @@ GET  /api/projects/:id/releases          POST /api/projects/:id/releases
 | Fidelity | `MATCH`: desktop pixel diff 4.2%, mobile 16.7% (клиентский текст отличается) |
 | Перезапуск | проект, выбор, lock, build и review сохраняются в SQLite |
 
-Подробный отчёт и точные SHA: [`docs/pilot/agent/README.md`](docs/pilot/agent/README.md).
+Подробный отчёт и точные SHA: [`docs/pilot/agent/README.md`](docs/pilot/agent/README.md). Проверка issue #5 (голос, скриншоты, vision): [`docs/pilot/agent/issue-5-voice-screenshots.md`](docs/pilot/agent/issue-5-voice-screenshots.md).
 
 Точные локальные пути и логи зависят от запуска; `data/` не коммитится.
 
