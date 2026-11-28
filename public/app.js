@@ -2420,6 +2420,7 @@ function agentProgressHtml(run) {
     <span><strong>Изменено файлов:</strong> ${esc(changed)}</span>
     <span><strong>Последний прогресс:</strong> ${esc(last)}</span>
     ${progress.target ? `<span><strong>Текущий target:</strong> <code>${esc(progress.target)}</code></span>` : ''}
+    ${progress.checkpoint ? `<span><strong>Handoff:</strong> сохранён · ${esc(String((progress.checkpoint.actions || []).length))} действий</span>` : ''}
     ${progress.lastError ? `<span><strong>Последняя техническая ошибка:</strong> ${esc(String(progress.lastError).slice(0, 240))}</span>` : ''}
   </div>`;
 }

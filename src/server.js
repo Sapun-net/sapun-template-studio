@@ -204,6 +204,7 @@ async function runExecutionJob({ projectId, project, runId, repo, discovery, vis
       context: context.text, task, plan: task.plan_md || run.result_md, worktree: active.worktree, baseHead,
       runId: run.id, onLog, onPid: (pid) => updateAgentRun(run.id, { pid }), attachments: visionAttachments, onProgress,
       initialSessions: Number(progressBase.sessions) || 0,
+      initialHandoff: progressBase.checkpoint || null,
     });
     const sourceAfter = await inspectRepo(repo.repo_path);
     if (sourceAfter.head !== sourceBefore.head || sourceAfter.dirty !== sourceBefore.dirty || sourceAfter.status !== sourceBefore.status) {
@@ -229,6 +230,7 @@ async function runExecutionJob({ projectId, project, runId, repo, discovery, vis
       commit_sha: committed.commitSha, usage_json: result.tokens || {}, finished_at: nowIso(), error: '',
       progress_json: {
         ...(getAgentRun(run.id)?.progress || {}), sessions: result.sessions || 1,
+        checkpoint: result.checkpoint || null, meaningful: true,
         last_progress_at: nowIso(), target: active.worktree, branch: active.branch || run.branch,
       },
     });
@@ -262,6 +264,7 @@ async function runExecutionJob({ projectId, project, runId, repo, discovery, vis
         lastError: finalError.message, lastErrorCode: finalError.code || 'ERROR', last_progress_at: nowIso(),
         changedCount: salvageFiles.length, files: salvageFiles.map((f) => f.path),
         target: active?.worktree || run.worktree, branch: active?.branch || run.branch,
+        checkpoint: finalError.checkpoint || currentRun?.progress?.checkpoint || null,
       },
     });
     updateProjectTask(task.id, { status: 'APPROVED', branch: active?.branch || run.branch, changed_files_json: salvageFiles });
@@ -935,6 +938,13 @@ const server = http.createServer(async (req, res) => {
             const current = getAgentRun(run.id);
             if (current) updateAgentRun(run.id, { log_json: [...current.log, entry] });
           };
+          const onProgress = (progress) => {
+            const current = getAgentRun(run.id);
+            if (!current) return;
+            updateAgentRun(run.id, {
+              progress_json: { ...(current.progress || {}), ...progress, updated_at: nowIso() },
+            });
+          };
           let sandbox = null;
           try {
             const discovery = (await discoverRunners()).find((r) => r.id === 'hermes');
@@ -945,17 +955,28 @@ const server = http.createServer(async (req, res) => {
             const result = await planWithHermes({
               discovery, model: run.requested_model, effort: run.requested_effort,
               context: context.text, task, repoPath: repo.repo_path, planDir: sandbox.path, runId: run.id,
-              onLog, onPid: (pid) => updateAgentRun(run.id, { pid }), attachments: visionAttachments,
+              onLog, onPid: (pid) => updateAgentRun(run.id, { pid }), attachments: visionAttachments, onProgress,
             });
             updateAgentRun(run.id, {
               status: 'PLANNED', phase: 'plan', pid: 0, result_md: result.text,
               effective_model: result.effectiveModel, effective_effort: '',
               usage_json: result.tokens || {}, finished_at: nowIso(), worktree: '',
+              progress_json: {
+                ...(getAgentRun(run.id)?.progress || {}), sessions: result.sessions || 1,
+                checkpoint: result.checkpoint || null, meaningful: true, last_progress_at: nowIso(),
+              },
             });
             updateProjectTask(task.id, { status: 'PLANNED', plan_md: result.text, agent_run_id: run.id });
             return { run: getAgentRun(run.id), plan: result.text, images: result.images };
           } catch (err) {
-            updateAgentRun(run.id, { status: err.code === 'STOPPED' ? 'STOPPED' : 'ERROR', pid: 0, error: err.message, finished_at: nowIso(), worktree: '' });
+            updateAgentRun(run.id, {
+              status: err.code === 'STOPPED' ? 'STOPPED' : 'ERROR', pid: 0, error: err.message, finished_at: nowIso(), worktree: '',
+              progress_json: {
+                ...(getAgentRun(run.id)?.progress || {}), sessions: err.sessions || 1,
+                checkpoint: err.checkpoint || getAgentRun(run.id)?.progress?.checkpoint || null,
+                lastError: err.message, lastErrorCode: err.code || 'ERROR', last_progress_at: nowIso(),
+              },
+            });
             throw err;
           } finally {
             if (sandbox) await removePlanSandbox({ repoPath: sandbox.repoPath, path: sandbox.path });
