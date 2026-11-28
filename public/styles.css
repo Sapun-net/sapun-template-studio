@@ -381,6 +381,14 @@ body.viewer-open { overflow: hidden; }
 .runtime-url { margin: 9px 0 0; font-family: var(--mono); font-size: 12px; word-break: break-all; }
 .runtime-actions { justify-content: flex-end; align-items: center; }
 .runtime-error { margin: 12px 0 0; padding: 9px 11px; border-left: 3px solid var(--danger); background: #fdf0ec; color: #7d2f24; font-size: 12.5px; }
+.agent-error-card { margin: 14px 0 0; padding: 14px 16px; border: 1px solid #e7b9ad; border-left: 4px solid var(--danger); border-radius: 9px; background: #fff8f5; color: var(--ink); }
+.agent-error-card h3 { margin: 5px 0 8px; font-size: 1rem; }
+.agent-error-card p { margin: 7px 0; font-size: .84rem; line-height: 1.5; }
+.agent-error-card .agent-error-reason { color: #7d2f24; }
+.agent-error-card .chip-row { margin-top: 11px; }
+.agent-diagnostics { margin-top: 12px; border-top: 1px solid #e7b9ad; padding-top: 9px; }
+.agent-diagnostics > summary { cursor: pointer; color: var(--muted); font-size: .78rem; }
+.agent-diagnostics pre { max-height: 280px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0 0; padding: 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--paper-deep); font-family: var(--mono); font-size: .7rem; line-height: 1.5; }
 .runtime-logs { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px; }
 .runtime-logs summary { cursor: pointer; font-family: var(--mono); font-size: 10px; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); }
 .runtime-logs pre { max-height: 220px; overflow: auto; margin: 9px 0 0; padding: 10px 12px; border-radius: 7px; background: #171512; color: #e8e0d3; font-family: var(--mono); font-size: 10px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; }
