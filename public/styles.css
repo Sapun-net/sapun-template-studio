@@ -386,6 +386,42 @@ body.viewer-open { overflow: hidden; }
 .agent-error-card p { margin: 7px 0; font-size: .84rem; line-height: 1.5; }
 .agent-error-card .agent-error-reason { color: #7d2f24; }
 .agent-error-card .chip-row { margin-top: 11px; }
+.agent-steps { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin: 16px 0 14px; padding: 0; list-style: none; }
+.agent-step { display: flex; gap: 8px; min-width: 0; padding: 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); opacity: .62; }
+.agent-step.is-current, .agent-step.is-done { opacity: 1; }
+.agent-step.is-current { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.agent-step.is-error { opacity: 1; border-color: var(--danger); background: #fff8f5; }
+.agent-step-index { display: grid; place-items: center; flex: 0 0 22px; width: 22px; height: 22px; border-radius: 999px; background: var(--paper-deep); color: var(--muted); font-size: .72rem; font-weight: 700; }
+.agent-step.is-done .agent-step-index { background: #e5f2e8; color: #24653a; }
+.agent-step.is-current .agent-step-index { background: var(--accent); color: #fff; }
+.agent-step.is-error .agent-step-index { background: var(--danger); color: #fff; }
+.agent-step strong { display: block; font-size: .76rem; line-height: 1.25; }
+.agent-step span:not(.agent-step-index) { display: block; margin-top: 4px; color: var(--muted); font-size: .65rem; line-height: 1.35; overflow-wrap: anywhere; }
+.agent-completion { margin: 16px 0 0; padding: 14px 16px; border: 1px solid #cfe3d2; border-left: 4px solid #4d9a62; border-radius: 9px; background: #f7fbf7; }
+.agent-completion h3 { margin: 5px 0 10px; font-size: 1rem; }
+.agent-completion h4 { margin: 0 0 4px; font-size: .78rem; }
+.agent-report-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.agent-report-grid > div { padding: 9px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); }
+.agent-report-grid p { margin: 3px 0; font-size: .78rem; line-height: 1.45; }
+.agent-owner-checks { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); }
+.agent-owner-checks h4 { margin: 0 0 5px; font-size: .78rem; }
+.agent-owner-checks ul { margin: 5px 0 0; padding-left: 18px; font-size: .76rem; line-height: 1.5; }
+.agent-owner-checks p { margin: 7px 0 0; font-size: .72rem; }
+.agent-agent-report { margin-top: 11px; }
+.agent-agent-report summary { cursor: pointer; color: var(--muted); font-size: .78rem; }
+.agent-agent-report pre, .agent-inspect-card pre { max-height: 300px; overflow: auto; margin: 8px 0 0; padding: 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--paper-deep); font-family: var(--mono); font-size: .69rem; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.agent-inspect-result { margin-top: 10px; }
+.agent-inspect-card, .agent-inspect-empty { padding: 10px 11px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); }
+.agent-inspect-card p, .agent-inspect-empty p { margin: 4px 0; font-size: .78rem; line-height: 1.45; }
+.agent-inspect-files { max-height: 230px; overflow: auto; margin: 8px 0; padding-left: 18px; columns: 2; column-gap: 18px; font-family: var(--mono); font-size: .69rem; line-height: 1.6; overflow-wrap: anywhere; }
+.agent-inspect-files li { break-inside: avoid; }
+.agent-inspect-diff summary { cursor: pointer; color: var(--muted); font-size: .76rem; }
+.agent-execution-error .agent-inspect-result { margin-top: 8px; }
+@media (max-width: 860px) {
+  .agent-steps { grid-template-columns: 1fr; }
+  .agent-report-grid { grid-template-columns: 1fr; }
+  .agent-inspect-files { columns: 1; }
+}
 .agent-diagnostics { margin-top: 12px; border-top: 1px solid #e7b9ad; padding-top: 9px; }
 .agent-diagnostics > summary { cursor: pointer; color: var(--muted); font-size: .78rem; }
 .agent-diagnostics pre { max-height: 280px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0 0; padding: 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--paper-deep); font-family: var(--mono); font-size: .7rem; line-height: 1.5; }

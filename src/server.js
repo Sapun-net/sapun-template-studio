@@ -72,6 +72,56 @@ function readBody(req, maxBytes = MAX_BODY) {
   });
 }
 
+async function resolveSafeRunWorktree(run, repo) {
+  if (!run?.worktree) throw new Error('У запуска нет сохранённого worktree');
+  if (!repo?.repo_path) throw new Error('Source repository проекта не привязан');
+  const worktree = path.resolve(String(run.worktree));
+  const root = path.resolve(DATA_DIR, 'worktrees');
+  const relative = path.relative(root, worktree);
+  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
+    throw new Error('Worktree находится вне разрешённого каталога Studio');
+  }
+  const stat = await fsp.lstat(worktree).catch(() => null);
+  if (!stat?.isDirectory() || stat.isSymbolicLink()) throw new Error('Сохранённый worktree недоступен');
+  const realWorktree = await fsp.realpath(worktree);
+  const realRoot = await fsp.realpath(root);
+  const realRelative = path.relative(realRoot, realWorktree);
+  if (!realRelative || realRelative.startsWith('..') || path.isAbsolute(realRelative)) {
+    throw new Error('Worktree находится вне разрешённого каталога Studio');
+  }
+  const top = (await execFileP('git', ['-C', realWorktree, 'rev-parse', '--show-toplevel'], { timeout: 10_000 })).stdout.trim();
+  if (path.resolve(top) !== realWorktree) throw new Error('Worktree не является корнем Git-дерева');
+  const commonRaw = (await execFileP('git', ['-C', realWorktree, 'rev-parse', '--git-common-dir'], { timeout: 10_000 })).stdout.trim();
+  const common = path.resolve(realWorktree, commonRaw);
+  const expected = await fsp.realpath(path.resolve(repo.repo_path, '.git')).catch(() => '');
+  const actual = await fsp.realpath(common).catch(() => '');
+  if (!expected || actual !== expected) throw new Error('Worktree не связан с source-репозиторием проекта');
+  return realWorktree;
+}
+
+async function inspectRunWorktree(run, projectId) {
+  const repo = getProjectRepo(projectId);
+  const worktree = await resolveSafeRunWorktree(run, repo);
+  const state = await statusWorktree(worktree, run.base_sha || '');
+  const [unstaged, staged] = await Promise.all([
+    execFileP('git', ['-C', worktree, 'diff', '--no-ext-diff', '--find-renames', '--unified=3'], { timeout: 30_000, maxBuffer: 16 * 1024 * 1024 }).then((r) => r.stdout).catch(() => ''),
+    execFileP('git', ['-C', worktree, 'diff', '--cached', '--no-ext-diff', '--find-renames', '--unified=3'], { timeout: 30_000, maxBuffer: 16 * 1024 * 1024 }).then((r) => r.stdout).catch(() => ''),
+  ]);
+  const diff = [unstaged, staged].filter(Boolean).join('\n');
+  return {
+    runId: run.id,
+    readOnly: true,
+    hasChanges: state.files.length > 0,
+    files: state.files,
+    worktreeChanges: state.worktreeChanges,
+    head: state.head,
+    baseHead: state.baseHead,
+    diffStat: state.diffStat,
+    diff: diff.slice(0, 300_000),
+    truncated: diff.length > 300_000,
+  };
+}
+
 function startJob(kind, title, fn, { onLogEntry } = {}) {
   const jobId = id('job');
   const job = { id: jobId, kind, title, status: 'running', log: [], result: null, error: '', started_at: nowIso(), finished_at: '' };
@@ -837,16 +887,35 @@ const server = http.createServer(async (req, res) => {
             log('agent', `Изменения готовы в ${worktreeInfo.branch}; commit ${committed.commitSha.slice(0, 12)}. Preview не опубликован.`);
             return { run: getAgentRun(run.id), task: getProjectTask(task.id), worktree: worktreeInfo, changedFiles: committed.changedFiles, diffStat: after.diffStat };
           } catch (err) {
+            let salvageFiles = [];
+            if (worktreeInfo?.worktree) {
+              try {
+                const salvage = await statusWorktree(worktreeInfo.worktree, worktreeInfo.baseHead);
+                salvageFiles = salvage.files;
+              } catch { /* keep the original execution error */ }
+            }
             updateAgentRun(run.id, {
               status: err.code === 'STOPPED' ? 'STOPPED' : 'ERROR', pid: 0,
               error: err.message, branch: worktreeInfo?.branch || run.branch, worktree: worktreeInfo?.worktree || run.worktree,
-              finished_at: nowIso(),
+              changed_files_json: salvageFiles, finished_at: nowIso(),
             });
-            updateProjectTask(task.id, { status: 'APPROVED', branch: worktreeInfo?.branch || '' });
+            updateProjectTask(task.id, { status: 'APPROVED', branch: worktreeInfo?.branch || '', changed_files_json: salvageFiles });
             throw err;
           }
         });
         json(res, 202, { jobId: job.id, runId: run.id });
+        return;
+      }
+
+      const inspectMatch = rest.match(/^\/agent\/runs\/([^/]+)\/inspect$/);
+      if (inspectMatch && req.method === 'GET') {
+        const run = getAgentRun(inspectMatch[1]);
+        if (!run || run.project_id !== projectId) { json(res, 404, { error: 'AI run не найден' }); return; }
+        try {
+          json(res, 200, await inspectRunWorktree(run, projectId));
+        } catch (err) {
+          json(res, 409, { error: `Сохранённые изменения недоступны: ${err.message}` });
+        }
         return;
       }
 
@@ -856,9 +925,10 @@ const server = http.createServer(async (req, res) => {
         if (!run || run.project_id !== projectId) { json(res, 404, { error: 'AI run не найден' }); return; }
         if (!run.worktree) { json(res, 409, { error: 'У run нет worktree' }); return; }
         try {
+          const worktree = await resolveSafeRunWorktree(run, getProjectRepo(projectId));
           const args = run.commit_sha
-            ? ['-C', run.worktree, 'show', '--format=fuller', '--stat', '--patch', '--find-renames', run.commit_sha]
-            : ['-C', run.worktree, 'diff', '--stat', '--patch'];
+            ? ['-C', worktree, 'show', '--format=fuller', '--stat', '--patch', '--find-renames', run.commit_sha]
+            : ['-C', worktree, 'diff', '--stat', '--patch'];
           const { stdout } = await execFileP('git', args, { timeout: 30_000, maxBuffer: 16 * 1024 * 1024 });
           json(res, 200, { diff: stdout.slice(0, 300_000), truncated: stdout.length > 300_000 });
         } catch (err) { json(res, 409, { error: err.message }); }

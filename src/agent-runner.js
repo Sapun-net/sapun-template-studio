@@ -243,7 +243,7 @@ function toolResultSize(event) {
   try { return JSON.stringify(value).length; } catch { return 0; }
 }
 
-export async function runHermesProcess({ binary, prompt, cwd, model, effort, maxTurns, runId, onLog, onPid, imagePaths = [] }) {
+export async function runHermesProcess({ binary, prompt, cwd, model, effort, maxTurns, phase = 'plan', runId, onLog, onPid, imagePaths = [] }) {
   const validImages = await validateImagePaths(imagePaths);
   const tempDir = ensureDir(path.join(os.homedir(), '.hermes', 'cache', 'sapun-agent-prompts'));
   const promptFile = path.join(tempDir, `${runId}-${Date.now()}.txt`);
@@ -263,7 +263,7 @@ export async function runHermesProcess({ binary, prompt, cwd, model, effort, max
   });
   const state = {
     child, pid: child.pid, text: '', result: null, error: '', stopped: false, stopReason: '', log: [],
-    maxTurns, exitCode: null, exitSignal: '', timedOut: false,
+    maxTurns, phase, exitCode: null, exitSignal: '', timedOut: false,
     structuredError: '', resultEvent: null, malformedLines: 0, lineOverflow: 0,
     stderrLines: [], stderrText: '',
     imageInputs: validImages.length, nativeImages: 0, visionCalls: 0,
@@ -403,6 +403,7 @@ export async function runHermesProcess({ binary, prompt, cwd, model, effort, max
   }
   if (state.timedOut || exit.code !== 0 || state.structuredError) {
     const diagnosis = classifyHermesFailure({
+      phase,
       exitCode: exit.code,
       signal: exit.signal,
       timedOut: state.timedOut,
@@ -414,6 +415,7 @@ export async function runHermesProcess({ binary, prompt, cwd, model, effort, max
     });
     push(`diagnostic: ${diagnosis.code}`);
     for (const line of diagnosticSummary({
+      phase,
       exitCode: exit.code,
       signal: exit.signal,
       timedOut: state.timedOut,
@@ -458,7 +460,7 @@ export async function planWithHermes({ discovery, model, effort, context, task, 
   const prompt = `${context}\n\n${screenshotSection ? `${screenshotSection}\n\n` : ''}# OWNER TASK\n${task ? `${task.title}\n${task.description}` : 'Задача не указана.'}\n\n# MODE: PLAN ONLY\nYou are preparing an implementation plan, not editing code. This run is in an isolated snapshot at ${cwd}. Do not modify any file, do not commit, do not push, do not deploy. Inspect only if necessary. Return a concise plan in Russian with these headings:\n1. Цель и границы\n2. Файлы и изменения\n3. Риски и Template Lock\n4. Проверка и acceptance\n5. Что НЕ будет изменено\nEnd with the exact line: PLAN_ONLY\n`;
   const result = await runHermesProcess({
     binary: discovery.executable, prompt, cwd, model: selected.id, effort,
-    maxTurns: attachments.length ? 40 : 16, runId, onLog, onPid, imagePaths,
+    maxTurns: attachments.length ? 40 : 16, phase: 'plan', runId, onLog, onPid, imagePaths,
   });
   assertVisionEvidence(result, imagePaths);
   const after = await readRepoState(cwd);
@@ -481,7 +483,7 @@ export async function executeWithHermes({ discovery, model, effort, context, tas
   const prompt = `${context}\n\n${screenshotSection ? `${screenshotSection}\n\n` : ''}# OWNER TASK\n${task ? `${task.title}\n${task.description}` : ''}\n\n# APPROVED PLAN\n${plan}\n\n# MODE: EXECUTE APPROVED PLAN ONLY\nРаботай только в текущем worktree (${worktree}). Реализуй ровно утверждённый план. Не меняй защищённую композицию Template Lock без отдельного решения владельца. Не делай commit, push, merge, deploy и не запускай production-команды. Не изменяй файлы за пределами worktree. Верни краткий отчёт: что изменено, какие файлы, как проверено, остаточные риски.`;
   const result = await runHermesProcess({
     binary: discovery.executable, prompt, cwd: worktree, model: selected.id, effort,
-    maxTurns: 24, runId, onLog, onPid, imagePaths,
+    maxTurns: 24, phase: 'execute', runId, onLog, onPid, imagePaths,
   });
   assertVisionEvidence(result, imagePaths);
   return result;
