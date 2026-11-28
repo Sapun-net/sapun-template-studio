@@ -82,7 +82,14 @@ export function detectStack(dir) {
 function runtimeDir(build) {
   const dir = build?.meta?.runtime_dir || build?.meta?.site_dir;
   if (!dir) throw new Error('У сборки нет папки проекта');
-  return path.resolve(dir);
+  const resolved = path.resolve(dir);
+  const workspace = build?.workspace_path ? path.resolve(build.workspace_path) : '';
+  if (!workspace) throw new Error('У сборки нет workspace');
+  const rel = path.relative(workspace, resolved);
+  if (rel.startsWith('..') || path.isAbsolute(rel)) {
+    throw new Error('Папка runtime находится вне workspace проекта');
+  }
+  return resolved;
 }
 
 function dependencyHash(dir) {
