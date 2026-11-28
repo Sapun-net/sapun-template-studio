@@ -461,10 +461,11 @@ body.viewer-open { overflow: hidden; }
 /* ---------- Project memory / tasks / AI developer ---------- */
 .memory-layout, .task-layout, .agent-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.65fr) minmax(260px, .75fr);
   gap: 18px;
   align-items: start;
 }
+.agent-layout { grid-template-columns: minmax(0, 1fr); }
 #agent-task-text { min-height: 230px; resize: vertical; }
 .agent-history-details { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--line); }
 .agent-history-details > summary { cursor: pointer; color: var(--muted); font-size: .8rem; }
