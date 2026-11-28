@@ -2,10 +2,12 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { execFileP, ensureDir, nowIso } from './util.js';
 import { readRepoState } from './project-memory.js';
-import { Utf8LineBuffer, parseJsonLine, classifyHermesFailure, diagnosticSummary, sanitizeDiagnostic } from './hermes-stream.js';
+import { Utf8LineBuffer, parseJsonLine, classifyHermesFailure, diagnosticSummary, sanitizeDiagnostic, isResumableFailure } from './hermes-stream.js';
+import { worktreeFingerprint, worktreeProgressSummary } from './worktree.js';
 
 const CACHE_TTL_MS = 10 * 60 * 1000;
 const cache = new Map();
@@ -243,32 +245,100 @@ function toolResultSize(event) {
   try { return JSON.stringify(value).length; } catch { return 0; }
 }
 
-export async function runHermesProcess({ binary, prompt, cwd, model, effort, maxTurns, phase = 'plan', runId, onLog, onPid, imagePaths = [] }) {
+function compactActionTarget(input = {}) {
+  const value = input.path || input.file || input.image_url || input.command
+    || input.query || input.pattern || input.url || input.cwd || '';
+  return sanitizeDiagnostic(String(value).replace(/\s+/g, ' ').trim(), 320);
+}
+
+function actionFromTool(name, input = {}) {
+  return {
+    name: sanitizeDiagnostic(String(name || 'tool'), 80),
+    target: compactActionTarget(input),
+  };
+}
+
+function checkpointFromState(state, error = '') {
+  const text = sanitizeDiagnostic(state.result || state.text || '', 30_000).trim();
+  const actions = state.actions.slice(-200);
+  const observations = [...new Set(actions.map((a) => `${a.name}${a.target ? `: ${a.target}` : ''}`))].slice(-120);
+  const remaining = text.split('\n')
+    .map((line) => line.trim())
+    .filter((line) => /(остал|remaining|todo|next|не сделано|blocked|blocker|ожидает)/i.test(line))
+    .slice(0, 12)
+    .join('\n');
+  const report = [text, remaining ? `Что осталось:\n${remaining}` : ''].filter(Boolean).join('\n\n');
+  return {
+    phase: state.phase,
+    sessionId: state.sessionId || '',
+    text: report,
+    remaining,
+    actions,
+    observations,
+    results: (state.results || []).slice(-120),
+    checked: observations.filter((line) => /^(read_file|terminal|tool_result|vision_analyze)/i.test(line)),
+    error: sanitizeDiagnostic(error || state.structuredError || '', 1200),
+    tokens: state.tokens || null,
+    analyzedPaths: [...state.analyzedImages],
+    failedPaths: [...state.failedVisionImages],
+  };
+}
+
+function checkpointSignature(checkpoint = {}) {
+  const actions = (checkpoint.actions || []).map((a) => `${a.name}:${a.target || ''}`).join('|');
+  const results = (checkpoint.results || []).map((r) => `${r.name}:${r.hash || ''}:${r.size || 0}`).join('|');
+  const text = String(checkpoint.text || '').replace(/\s+/g, ' ').trim();
+  return `${actions}\n${results}\n${text.slice(0, 30_000)}\n${checkpoint.error || ''}`;
+}
+
+function checkpointProgress(previous, current = {}) {
+  if (!previous) return true;
+  if (String(current.text || '') !== String(previous.text || '')) return true;
+  const previousActions = new Set((previous.actions || []).map((a) => `${a.name}:${a.target || ''}`));
+  if ((current.actions || []).some((a) => !previousActions.has(`${a.name}:${a.target || ''}`))) return true;
+  if ((current.observations || []).some((line) => !(previous.observations || []).includes(line))) return true;
+  const previousResults = new Set((previous.results || []).map((r) => `${r.name}:${r.hash || ''}:${r.size || 0}`));
+  if ((current.results || []).some((r) => !previousResults.has(`${r.name}:${r.hash || ''}:${r.size || 0}`))) return true;
+  return false;
+}
+
+function handoffBlock(checkpoint, { phase, worktree = '', current = null } = {}) {
+  if (!checkpoint) return '';
+  const actions = (checkpoint.actions || []).slice(-80).map((a) => `- ${a.name}${a.target ? `: ${a.target}` : ''}`).join('\n');
+  const text = String(checkpoint.text || '').trim();
+  return `\n\n# HANDOFF CHECKPOINT FROM PREVIOUS TECHNICAL SESSION\nЭто продолжение уже разрешённой работы, а не новый запуск. Сохрани текущий ${phase === 'plan' ? 'snapshot/worktree' : 'worktree'} и утверждённый план; не начинай заново и не повторяй уже выполненные действия.\n${worktree ? `Worktree: ${worktree}\n` : ''}${current ? `Текущее состояние: HEAD ${current.head || '—'}, изменено файлов: ${current.changedCount ?? '—'}.\n` : ''}Предыдущая сессия была прервана техническим лимитом; её фактический отчёт сохранён ниже.\n\n## Что уже изучено / проверено / выполнено\n${text || 'Полный отчёт не был получен; используй перечисленные ниже действия и фактическое состояние файлов.'}\n\n## Действия предыдущей сессии\n${actions || '- Данные о действиях не были получены.'}\n\nПродолжай с этого checkpoint. Не повторяй эти чтения, проверки и уже завершённые изменения без необходимости; сначала определи, какие пункты плана ещё не выполнены.`;
+}
+
+export async function runHermesProcess({ binary, prompt, cwd, model, effort, phase = 'plan', runId, onLog, onPid, imagePaths = [] }) {
   const validImages = await validateImagePaths(imagePaths);
   const tempDir = ensureDir(path.join(os.homedir(), '.hermes', 'cache', 'sapun-agent-prompts'));
   const promptFile = path.join(tempDir, `${runId}-${Date.now()}.txt`);
   await fsp.writeFile(promptFile, prompt, 'utf8');
+  const toolsets = ['terminal', 'file', 'code_execution', ...(validImages.length ? ['vision'] : [])];
   const args = [
     'chat', '--query-file', promptFile, '--oneshot', '--quiet', '--format', 'stream-json',
     '--model', model, '--provider', 'deepseek', '--reasoning', effort,
-    '--max-turns', String(maxTurns), '--in', cwd, '--source', 'tool',
+    '--toolsets', toolsets.join(','), '--in', cwd, '--source', 'tool',
   ];
+  // Deliberately no --max-turns and no --run-budget: those are Studio-created
+  // limits. Hermes may still apply its own configured session limit; the
+  // execution loop below continues in a new technical session when that happens.
   // The Hermes gateway CLI rejects the TUI-only --image option. The supported
   // route is the real vision_analyze tool: it loads each explicit local file
   // into the model context through Hermes' native vision path (or the
   // configured auxiliary vision model when native attachment is unavailable).
-  if (validImages.length) args.push('--toolsets', 'terminal,file,code_execution,vision');
   const child = spawn(binary, args, {
     cwd, env: cleanEnv(), detached: true, stdio: ['ignore', 'pipe', 'pipe'],
   });
   const state = {
     child, pid: child.pid, text: '', result: null, error: '', stopped: false, stopReason: '', log: [],
-    maxTurns, phase, exitCode: null, exitSignal: '', timedOut: false,
+    phase, exitCode: null, exitSignal: '', timedOut: false,
     structuredError: '', resultEvent: null, malformedLines: 0, lineOverflow: 0,
     stderrLines: [], stderrText: '',
     imageInputs: validImages.length, nativeImages: 0, visionCalls: 0,
     visionPaths: new Set(), analyzedImages: new Set(), failedVisionImages: new Set(),
-    visionByCallId: new Map(),
+    visionByCallId: new Map(), sessionId: '', effectiveModel: '', tokens: null,
+    actions: [], results: [],
   };
   processes.set(runId, state);
   onPid?.(child.pid);
@@ -305,6 +375,20 @@ export async function runHermesProcess({ binary, prompt, cwd, model, effort, max
       const toolName = String(event.name || event.tool || 'tool');
       const callId = String(event.tool_call_id || event.call_id || '');
       const input = event.input || event.arguments || {};
+      if (type === 'tool_use' || type === 'tool_call') {
+        state.actions.push(actionFromTool(toolName, input));
+        if (state.actions.length > 200) state.actions.splice(0, state.actions.length - 200);
+      }
+      if (type === 'tool_result') {
+        const output = event.output ?? event.result ?? event.text ?? '';
+        const serialized = typeof output === 'string' ? output : JSON.stringify(output ?? '');
+        state.results.push({
+          name: sanitizeDiagnostic(toolName, 80),
+          size: serialized.length,
+          hash: crypto.createHash('sha256').update(serialized).digest('hex').slice(0, 20),
+        });
+        if (state.results.length > 200) state.results.splice(0, state.results.length - 200);
+      }
       if (/vision_analyze/i.test(toolName) && (type === 'tool_use' || type === 'tool_call')) {
         const rawImage = input.image_url || input.path || input.file || '';
         const imagePath = rawImage ? normalizeImageInput(rawImage) : '';
@@ -379,18 +463,10 @@ export async function runHermesProcess({ binary, prompt, cwd, model, effort, max
   });
   child.stderr.on('end', flushStderr);
 
-  const timer = setTimeout(() => {
-    state.stopped = true;
-    state.stopReason = 'timeout';
-    state.timedOut = true;
-    try { process.kill(-child.pid, 'SIGTERM'); } catch { /* gone */ }
-    push('Таймаут выполнения; процесс остановлен');
-  }, maxTurns >= 20 ? 20 * 60 * 1000 : 8 * 60 * 1000);
   const exit = await new Promise((resolve) => {
     child.once('close', (code, signal) => resolve({ code, signal }));
     child.once('error', (err) => resolve({ code: null, signal: '', spawnError: err }));
   });
-  clearTimeout(timer);
   flushStdout();
   flushStderr();
   processes.delete(runId);
@@ -406,8 +482,7 @@ export async function runHermesProcess({ binary, prompt, cwd, model, effort, max
       phase,
       exitCode: exit.code,
       signal: exit.signal,
-      timedOut: state.timedOut,
-      maxTurns,
+      timedOut: false,
       resultEvent: state.resultEvent,
       errorEvent: state.structuredError ? { error: state.structuredError } : null,
       stderrText: state.stderrText,
@@ -418,8 +493,7 @@ export async function runHermesProcess({ binary, prompt, cwd, model, effort, max
       phase,
       exitCode: exit.code,
       signal: exit.signal,
-      timedOut: state.timedOut,
-      maxTurns,
+      timedOut: false,
       malformedLines: state.malformedLines,
       lineOverflow: state.lineOverflow,
       stderrText: state.stderrText,
@@ -432,6 +506,14 @@ export async function runHermesProcess({ binary, prompt, cwd, model, effort, max
       hint: diagnosis.hint,
       log: state.log,
       diagnostics: diagnosis,
+      resumable: diagnosis.resumable === true,
+      phase,
+      sessionId: state.sessionId || '',
+      text: (state.result || state.text || '').trim(),
+      checkpoint: checkpointFromState(state, diagnosis.message),
+      actions: [...state.actions],
+      tokens: state.tokens || null,
+      effectiveModel: state.effectiveModel || model,
     });
   }
   return {
@@ -440,6 +522,10 @@ export async function runHermesProcess({ binary, prompt, cwd, model, effort, max
     effectiveModel: state.effectiveModel || model,
     tokens: state.tokens || null,
     pid: state.pid,
+    sessionId: state.sessionId || '',
+    phase,
+    checkpoint: checkpointFromState(state),
+    actions: [...state.actions],
     images: {
       requested: validImages.length, native: state.nativeImages, visionCalls: state.visionCalls,
       analyzedPaths: [...state.analyzedImages], failedPaths: [...state.failedVisionImages],
@@ -447,7 +533,7 @@ export async function runHermesProcess({ binary, prompt, cwd, model, effort, max
   };
 }
 
-export async function planWithHermes({ discovery, model, effort, context, task, repoPath, planDir = '', runId, onLog, onPid, attachments = [] }) {
+export async function planWithHermes({ discovery, model, effort, context, task, repoPath, planDir = '', runId, onLog, onPid, attachments = [], onProgress }) {
   const selected = validateSelection(discovery, { model, effort });
   validateVisionSelection(discovery, { model: selected.id, attachmentCount: attachments.length });
   const imagePaths = attachments.map((a) => a.path).filter(Boolean);
@@ -457,39 +543,158 @@ export async function planWithHermes({ discovery, model, effort, context, task, 
   const before = await readRepoState(cwd);
   if (before.error) throw new Error(before.error);
   const screenshotSection = attachmentPrompt(attachments);
-  const prompt = `${context}\n\n${screenshotSection ? `${screenshotSection}\n\n` : ''}# OWNER TASK\n${task ? `${task.title}\n${task.description}` : 'Задача не указана.'}\n\n# MODE: PLAN ONLY\nYou are preparing an implementation plan, not editing code. This run is in an isolated snapshot at ${cwd}. Do not modify any file, do not commit, do not push, do not deploy. Inspect only if necessary. Return a concise plan in Russian with these headings:\n1. Цель и границы\n2. Файлы и изменения\n3. Риски и Template Lock\n4. Проверка и acceptance\n5. Что НЕ будет изменено\nEnd with the exact line: PLAN_ONLY\n`;
-  const result = await runHermesProcess({
-    binary: discovery.executable, prompt, cwd, model: selected.id, effort,
-    maxTurns: attachments.length ? 40 : 16, phase: 'plan', runId, onLog, onPid, imagePaths,
-  });
-  assertVisionEvidence(result, imagePaths);
-  const after = await readRepoState(cwd);
-  const sourceAfter = await readRepoState(repoPath);
-  if (sourceAfter.head !== sourceBefore.head || sourceAfter.dirty !== sourceBefore.dirty || sourceAfter.status !== sourceBefore.status) {
-    throw new Error('PLAN ONLY был остановлен: исходный репозиторий изменился во время планирования. Изменения не утверждены.');
+  const basePrompt = `${context}\n\n${screenshotSection ? `${screenshotSection}\n\n` : ''}# OWNER TASK\n${task ? `${task.title}\n${task.description}` : 'Задача не указана.'}\n\n# MODE: PLAN ONLY\nYou are preparing an implementation plan, not editing code. This run is in an isolated snapshot at ${cwd}. Do not modify any file, do not commit, do not push, do not deploy. Inspect only if necessary. Return a concise plan in Russian with these headings:\n1. Цель и границы\n2. Файлы и изменения\n3. Риски и Template Lock\n4. Проверка и acceptance\n5. Что НЕ будет изменено\nEnd with the exact line: PLAN_ONLY\n`;
+  const analyzedPaths = new Set();
+  const failedPaths = new Set();
+  let previousCheckpoint = null;
+  let previousSignature = '';
+  let noProgress = 0;
+  let session = 0;
+  const sessionLog = [];
+  while (true) {
+    session += 1;
+    const prompt = `${basePrompt}${session > 1 ? handoffBlock(previousCheckpoint, { phase: 'plan', worktree: cwd }) : ''}`;
+    onLog?.({ at: nowIso(), message: session === 1 ? 'plan: isolated snapshot' : `plan: continuation session ${session} in the same snapshot` });
+    try {
+      const result = await runHermesProcess({
+        binary: discovery.executable, prompt, cwd, model: selected.id, effort,
+        phase: 'plan', runId, onLog, onPid, imagePaths,
+      });
+      for (const file of result.images?.analyzedPaths || []) analyzedPaths.add(file);
+      for (const file of result.images?.failedPaths || []) failedPaths.add(file);
+      const after = await readRepoState(cwd);
+      const sourceAfter = await readRepoState(repoPath);
+      if (sourceAfter.head !== sourceBefore.head || sourceAfter.dirty !== sourceBefore.dirty || sourceAfter.status !== sourceBefore.status) {
+        throw new Error('PLAN ONLY был остановлен: исходный репозиторий изменился во время планирования. Изменения не утверждены.');
+      }
+      if (after.head !== before.head || after.dirty !== before.dirty || after.status !== before.status) {
+        throw new Error('План был отклонён: Hermes изменил изолированный snapshot во время режима PLAN ONLY. Изменения не утверждены.');
+      }
+      if (!/PLAN_ONLY/i.test(result.text)) throw new Error('Hermes не вернул явный план (PLAN_ONLY). План не сохранён.');
+      const combined = {
+        ...result,
+        sessions: session,
+        sessionLog,
+        images: { ...(result.images || {}), analyzedPaths: [...analyzedPaths], failedPaths: [...failedPaths] },
+      };
+      assertVisionEvidence(combined, imagePaths);
+      return combined;
+    } catch (err) {
+      if (err.code === 'STOPPED') throw err;
+      const after = await readRepoState(cwd);
+      const sourceAfter = await readRepoState(repoPath);
+      if (sourceAfter.head !== sourceBefore.head || sourceAfter.dirty !== sourceBefore.dirty || sourceAfter.status !== sourceBefore.status
+        || after.head !== before.head || after.dirty !== before.dirty || after.status !== before.status) {
+        throw Object.assign(new Error('PLAN ONLY был остановлен: snapshot или source изменился во время планирования. Изменения не утверждены.'), { code: 'SCOPE_VIOLATION', log: err.log || [] });
+      }
+      const checkpoint = err.checkpoint || {
+        phase: 'plan', text: err.text || '', actions: [], observations: [],
+        checked: [], error: err.message, analyzedPaths: [], failedPaths: [],
+      };
+      for (const file of checkpoint.analyzedPaths || []) analyzedPaths.add(file);
+      for (const file of checkpoint.failedPaths || []) failedPaths.add(file);
+      const signature = checkpointSignature(checkpoint);
+      const meaningful = checkpointProgress(previousCheckpoint, checkpoint);
+      noProgress = !meaningful && signature === previousSignature ? noProgress + 1 : 0;
+      previousCheckpoint = checkpoint;
+      previousSignature = signature;
+      sessionLog.push({ session, at: nowIso(), code: err.code || 'ERROR', meaningful, actions: (checkpoint.actions || []).length });
+      onProgress?.({ session, sessions: session, checkpoint, meaningful, error: err.message || String(err), phase: 'plan' });
+      if (!isResumableFailure(err)) throw Object.assign(err, { sessions: session, sessionLog, checkpoint });
+      if (noProgress >= 2) {
+        throw Object.assign(new Error('Похоже на зацикливание планирования: несколько технических сессий повторяют одни и те же действия и ошибку без нового содержательного результата.'), {
+          code: 'LOOP_DETECTED', hint: 'Проверьте blocker и сохранённый план; повтор возможен после устранения причины.',
+          log: err.log || [], sessions: session, checkpoint, lastError: err.message || String(err),
+        });
+      }
+      onLog?.({ at: nowIso(), message: `plan: technical session ${session} ended (${err.code}); continuing with checkpoint` });
+    }
   }
-  if (after.head !== before.head || after.dirty !== before.dirty || after.status !== before.status) {
-    throw new Error('План был отклонён: Hermes изменил изолированный snapshot во время режима PLAN ONLY. Изменения не утверждены.');
-  }
-  if (!/PLAN_ONLY/i.test(result.text)) throw new Error('Hermes не вернул явный план (PLAN_ONLY). План не сохранён.');
-  return result;
 }
 
-export async function executeWithHermes({ discovery, model, effort, context, task, plan, worktree, runId, onLog, onPid, attachments = [] }) {
+const stoppedRuns = new Set();
+
+export async function executeWithHermes({ discovery, model, effort, context, task, plan, worktree, baseHead = '', runId, onLog, onPid, attachments = [], onProgress, shouldStop, initialSessions = 0, initialHandoff = null }) {
   const selected = validateSelection(discovery, { model, effort });
   validateVisionSelection(discovery, { model: selected.id, attachmentCount: attachments.length });
   const imagePaths = attachments.map((a) => a.path).filter(Boolean);
   const screenshotSection = attachmentPrompt(attachments);
-  const prompt = `${context}\n\n${screenshotSection ? `${screenshotSection}\n\n` : ''}# OWNER TASK\n${task ? `${task.title}\n${task.description}` : ''}\n\n# APPROVED PLAN\n${plan}\n\n# MODE: EXECUTE APPROVED PLAN ONLY\nРаботай только в текущем worktree (${worktree}). Реализуй ровно утверждённый план. Не меняй защищённую композицию Template Lock без отдельного решения владельца. Не делай commit, push, merge, deploy и не запускай production-команды. Не изменяй файлы за пределами worktree. Верни краткий отчёт: что изменено, какие файлы, как проверено, остаточные риски.`;
-  const result = await runHermesProcess({
-    binary: discovery.executable, prompt, cwd: worktree, model: selected.id, effort,
-    maxTurns: 24, phase: 'execute', runId, onLog, onPid, imagePaths,
-  });
-  assertVisionEvidence(result, imagePaths);
-  return result;
+  const firstProgress = await worktreeProgressSummary(worktree, baseHead);
+  let lastFingerprint = firstProgress.fingerprint;
+  let previousCheckpoint = initialHandoff;
+  let previousSignature = initialHandoff ? checkpointSignature(initialHandoff) : '';
+  let noProgress = 0;
+  let session = Number(initialSessions) || 0;
+  const sessionLog = [];
+  stoppedRuns.delete(runId);
+
+  while (true) {
+    if (stoppedRuns.has(runId) || shouldStop?.()) {
+      throw Object.assign(new Error('Выполнение остановлено владельцем'), { code: 'STOPPED', log: [] });
+    }
+    session += 1;
+    const current = await worktreeProgressSummary(worktree, baseHead);
+    const handoff = previousCheckpoint
+      ? handoffBlock(previousCheckpoint, { phase: 'execute', worktree, current })
+      : (session === 1 ? '' : '\n\n# CONTINUATION SESSION\nПродолжай с текущего состояния worktree; не повторяй уже выполненные действия.');
+    const prompt = `${context}\n\n${screenshotSection ? `${screenshotSection}\n\n` : ''}# OWNER TASK\n${task ? `${task.title}\n${task.description}` : ''}\n\n# APPROVED PLAN\n${plan}\n\n# MODE: EXECUTE APPROVED PLAN ONLY\nРаботай только в текущем worktree (${worktree}). Реализуй ровно утверждённый план. Не меняй защищённую композицию Template Lock без отдельного решения владельца. Не делай commit, push, merge, deploy и не запускай production-команды. Не изменяй файлы за пределами worktree. Верни краткий отчёт: что изменено, какие файлы, как проверено, остаточные риски.${handoff}`;
+    onLog?.({ at: nowIso(), message: session === 1 ? `session ${session}: execute in ${worktree}` : `session ${session}: continuation in the same worktree; ${current.changedCount} changed files` });
+    try {
+      const result = await runHermesProcess({
+        binary: discovery.executable, prompt, cwd: worktree, model: selected.id, effort,
+        phase: 'execute', runId, onLog, onPid, imagePaths,
+      });
+      assertVisionEvidence(result, imagePaths);
+      return { ...result, sessions: session, sessionLog, checkpoint: result.checkpoint || null };
+    } catch (err) {
+      if (err.code === 'STOPPED' || stoppedRuns.has(runId)) throw err;
+      const after = await worktreeProgressSummary(worktree, baseHead);
+      const progressed = after.fingerprint !== lastFingerprint;
+      lastFingerprint = after.fingerprint;
+      const checkpoint = err.checkpoint || {
+        phase: 'execute', text: err.text || '', actions: [], observations: [],
+        checked: [], error: err.message, analyzedPaths: [], failedPaths: [],
+      };
+      const signature = checkpointSignature(checkpoint);
+      const meaningful = progressed || checkpointProgress(previousCheckpoint, checkpoint);
+      noProgress = !meaningful && signature === previousSignature ? noProgress + 1 : 0;
+      previousCheckpoint = checkpoint;
+      previousSignature = signature;
+      sessionLog.push({ session, at: nowIso(), code: err.code || 'ERROR', meaningful, progressed, changedCount: after.changedCount });
+      onProgress?.({
+        session,
+        sessions: session,
+        progressed,
+        meaningful,
+        changedCount: after.changedCount,
+        files: after.files,
+        diffStat: after.diffStat,
+        fingerprint: after.fingerprint,
+        lastError: err.message || String(err),
+        checkpoint,
+        noProgress,
+      });
+      if (!isResumableFailure(err)) {
+        throw Object.assign(err, { sessions: session, sessionLog, progress: after, checkpoint });
+      }
+      if (noProgress >= 2) {
+        throw Object.assign(new Error('Похоже на зацикливание: несколько технических сессий повторяют одни и те же действия и ошибку без нового содержательного результата. Разработка остановлена, чтобы не повторять бесполезные действия.'), {
+          code: 'LOOP_DETECTED',
+          hint: 'Проверьте blocker и сохранённые изменения; продолжение возможно только после устранения причины.',
+          log: err.log || [],
+          sessions: session,
+          progress: after,
+          checkpoint,
+          lastError: err.message || String(err),
+        });
+      }
+      onLog?.({ at: nowIso(), message: `session ${session}: technical session limit (${err.code}); continuing with checkpoint` });
+    }
+  }
 }
 
 export function stopRun(runId) {
+  stoppedRuns.add(runId);
   const state = processes.get(runId);
   if (!state) return false;
   state.stopped = true;
@@ -503,6 +708,10 @@ export function stopRun(runId) {
 
 export function isRunAlive(runId) {
   return processes.has(runId);
+}
+
+export function resetRunStop(runId) {
+  stoppedRuns.delete(runId);
 }
 
 export function resetCapabilityCache() {

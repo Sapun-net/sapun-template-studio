@@ -54,7 +54,7 @@ const delay = () => new Promise((resolve) => setTimeout(resolve, 8));
       cwd: tmp,
       model: 'deepseek-flash',
       effort: 'high',
-      maxTurns: 40,
+      phase: 'execute',
       runId: 'test-stream-json',
       onLog: (entry) => logs.push(entry.message),
     });
@@ -64,7 +64,9 @@ const delay = () => new Promise((resolve) => setTimeout(resolve, 8));
 
   assert.ok(failure, 'the fake Hermes should fail with a nonzero exit');
   assert.equal(failure.code, 'MAX_TURNS');
-  assert.match(failure.message, /лимит шагов/i);
+  assert.match(failure.message, /техническую сессию/i);
+  assert.equal(failure.resumable, true);
+  assert.match(failure.hint, /worktree/i);
   assert.ok(logs.some((line) => line.includes('[tool_result] read_file')), 'tool result should have a short summary');
   assert.ok(!logs.join('\n').includes('SECRET_SOURCE_CODE'), 'tool source must not be dumped into the log');
   assert.ok(!logs.join('\n').includes('"type":"result"'), 'raw JSON lines must not become log text');
@@ -79,10 +81,11 @@ test('execution failures keep the approved plan and never claim that the plan is
     errorEvent: { error: 'max_iterations_reached (24/24)' },
   });
   assert.equal(diagnosis.code, 'MAX_TURNS');
-  assert.match(diagnosis.message, /План сохранён/);
-  assert.match(diagnosis.message, /результат не принят/);
-  assert.doesNotMatch(diagnosis.message, /Готового плана нет/);
+  assert.equal(diagnosis.resumable, true);
+  assert.match(diagnosis.message, /техническую сессию/);
   assert.match(diagnosis.hint, /worktree/);
+  assert.doesNotMatch(diagnosis.message, /Готового плана нет/);
+  assert.match(diagnosis.hint, /без повторного одобрения/);
   assert.doesNotMatch(diagnosis.hint, /Повторите подготовку плана/);
 
   const planFailure = classifyHermesFailure({ phase: 'plan', exitCode: 1, maxTurns: 16 });

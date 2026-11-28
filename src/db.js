@@ -187,6 +187,7 @@ CREATE TABLE IF NOT EXISTS agent_runs (
   source_head TEXT NOT NULL DEFAULT '',
   context_sha256 TEXT NOT NULL DEFAULT '',
   usage_json TEXT NOT NULL DEFAULT '{}',
+  progress_json TEXT NOT NULL DEFAULT '{}',
   started_at TEXT NOT NULL DEFAULT '',
   finished_at TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
@@ -236,6 +237,7 @@ export function getDb() {
       "ALTER TABLE agent_runs ADD COLUMN applied_sha TEXT NOT NULL DEFAULT ''",
       "ALTER TABLE agent_runs ADD COLUMN source_head TEXT NOT NULL DEFAULT ''",
       "ALTER TABLE agent_runs ADD COLUMN base_sha TEXT NOT NULL DEFAULT ''",
+      "ALTER TABLE agent_runs ADD COLUMN progress_json TEXT NOT NULL DEFAULT '{}'",
     ]) {
       try { db.exec(sql); } catch (err) {
         if (!/duplicate column name/i.test(String(err.message))) throw err;
@@ -580,9 +582,11 @@ export function hydrateAgentRun(row) {
   run.log = parseJson(run.log_json, []);
   run.changed_files = parseJson(run.changed_files_json, []);
   run.usage = parseJson(run.usage_json, {});
+  run.progress = parseJson(run.progress_json, {});
   delete run.log_json;
   delete run.changed_files_json;
   delete run.usage_json;
+  delete run.progress_json;
   return run;
 }
 
@@ -718,7 +722,7 @@ export function createAgentRun({ projectId, taskId = '', runner, requestedModel,
 }
 
 export function updateAgentRun(runId, fields = {}) {
-  const allowed = ['task_id', 'runner', 'requested_model', 'requested_effort', 'effective_model', 'effective_effort', 'status', 'phase', 'pid', 'log_json', 'result_md', 'error', 'branch', 'worktree', 'changed_files_json', 'commit_sha', 'base_sha', 'accepted_at', 'applied_sha', 'source_head', 'context_sha256', 'usage_json', 'started_at', 'finished_at'];
+  const allowed = ['task_id', 'runner', 'requested_model', 'requested_effort', 'effective_model', 'effective_effort', 'status', 'phase', 'pid', 'log_json', 'result_md', 'error', 'branch', 'worktree', 'changed_files_json', 'commit_sha', 'base_sha', 'accepted_at', 'applied_sha', 'source_head', 'context_sha256', 'usage_json', 'progress_json', 'started_at', 'finished_at'];
   const sets = [];
   const vals = [];
   for (const [key, value] of Object.entries(fields)) {
@@ -727,6 +731,7 @@ export function updateAgentRun(runId, fields = {}) {
     if (key === 'log_json' && Array.isArray(value)) vals.push(JSON.stringify(value.slice(-500)));
     else if (key === 'changed_files_json' && Array.isArray(value)) vals.push(JSON.stringify(value));
     else if (key === 'usage_json' && value && typeof value === 'object') vals.push(JSON.stringify(value));
+    else if (key === 'progress_json' && value && typeof value === 'object') vals.push(JSON.stringify(value));
     else if (key === 'pid') vals.push(Number(value) || 0);
     else vals.push(value);
   }
