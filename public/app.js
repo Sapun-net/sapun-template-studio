@@ -2307,12 +2307,13 @@ function agentHtml(project, data) {
       ${!repo?.repo_path ? '<p class="runtime-error">Сначала привяжите Git-репозиторий во вкладке «Память».</p>' : ''}
       <div id="agent-job"></div>
       ${run ? agentRunHtml(run, tasks, data.previews?.[run.id]) : '<div class="empty-state compact"><h3>Запусков пока нет</h3><p>Подготовьте план — это первый и единственный AI-вызов до утверждения.</p></div>'}
-    </section>
-    <aside class="panel panel-pad">
-      <div class="kicker muted">История запусков</div>
+    <details class="agent-history-details" ${(data.runs || []).length ? "" : "hidden"}>
+      <summary>История запусков</summary>
       <div class="agent-history">${(data.runs || []).length ? data.runs.map((r) => `<div class="history-row"><div><strong>${esc(r.status)}</strong><span>${esc(r.phase)} · ${esc(r.requested_model)} · ${esc(r.requested_effort || 'effort —')}</span></div><time>${fmtDate(r.created_at)}</time></div>`).join('') : '<p class="hint">Пока нет.</p>'}</div>
       <p class="hint" style="margin-top:14px">Токены и стоимость показываются только когда Hermes возвращает usage. Для DeepSeek effort фиксируется как переданный, но не подтверждённый провайдером.</p>
-    </aside>
+    </details>
+    </section>
+
   </div>`;
 }
 
