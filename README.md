@@ -141,6 +141,7 @@ GET  /api/jobs/:jobId
 | Снимки | Hexashop: home/catalogue/product × 1440/390; Zay Shop: home/catalogue × 1440/390 |
 | Утверждение | Hexashop, TemplateMo Free License, `sha256:17b7d176…59c66` |
 | Build | `data/workspaces/batumi-home-…/` с `site/`, `HANDOFF.md`, `TEMPLATE-LOCK.md`, лицензиями и 6 эталонами |
+| Runtime | KTM/Commerceplate: запуск кнопкой, HTTP 200, каталог/товар/корзина, 390 px, stop/restart — PASS |
 | Fidelity | `MATCH`: desktop pixel diff 4.2%, mobile 16.7% (клиентский текст отличается) |
 | Перезапуск | проект, выбор, lock, build и review сохраняются в SQLite |
 
