@@ -112,11 +112,36 @@ test('agent: owner integration applies code from the reviewed worktree to source
   const committed = await commitWorktree(wt.worktree, 'studio: integrated change', wt.baseHead);
   const integrated = await integrateWorktree({
     repoPath: repo, worktree: wt.worktree, commitSha: committed.commitSha,
-    files: committed.changedFiles, message: 'studio: owner integration test',
+    baseHead: base, files: committed.changedFiles, message: 'studio: owner integration test',
   });
   assert.equal(git(repo, 'rev-parse', 'HEAD'), integrated.appliedSha);
   assert.notEqual(integrated.appliedSha, base);
   assert.match(fs.readFileSync(path.join(repo, 'index.html'), 'utf8'), /Applied/);
+  assert.equal(git(repo, 'status', '--porcelain'), '');
+});
+
+test('agent: integration rejects stale AI result when source HEAD moved and leaves files untouched', async () => {
+  const repo = makeRepo();
+  const base = git(repo, 'rev-parse', 'HEAD');
+  const wt = await createWorktree({ repoPath: repo, taskId: 'tsk_stale', title: 'Stale integration', worktreesDir: path.join(tmp, 'data', 'worktrees') });
+  fs.writeFileSync(path.join(wt.worktree, 'index.html'), '<!doctype html><title>Stale AI</title><h1>Old result</h1>');
+  const committed = await commitWorktree(wt.worktree, 'studio: stale change', wt.baseHead);
+
+  fs.writeFileSync(path.join(repo, 'newer.html'), '<!doctype html><title>Newer source</title>');
+  git(repo, 'add', 'newer.html');
+  git(repo, 'commit', '-qm', 'newer source change');
+  const newerHead = git(repo, 'rev-parse', 'HEAD');
+  const indexBefore = fs.readFileSync(path.join(repo, 'index.html'), 'utf8');
+
+  await assert.rejects(
+    () => integrateWorktree({
+      repoPath: repo, worktree: wt.worktree, commitSha: committed.commitSha,
+      baseHead: base, files: committed.changedFiles, message: 'studio: must not apply',
+    }),
+    /Source HEAD изменился/i,
+  );
+  assert.equal(git(repo, 'rev-parse', 'HEAD'), newerHead);
+  assert.equal(fs.readFileSync(path.join(repo, 'index.html'), 'utf8'), indexBefore);
   assert.equal(git(repo, 'status', '--porcelain'), '');
 });
 

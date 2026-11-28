@@ -180,6 +180,7 @@ CREATE TABLE IF NOT EXISTS agent_runs (
   worktree TEXT NOT NULL DEFAULT '',
   changed_files_json TEXT NOT NULL DEFAULT '[]',
   commit_sha TEXT NOT NULL DEFAULT '',
+  base_sha TEXT NOT NULL DEFAULT '',
   accepted_at TEXT NOT NULL DEFAULT '',
   applied_sha TEXT NOT NULL DEFAULT '',
   source_head TEXT NOT NULL DEFAULT '',
@@ -233,6 +234,7 @@ export function getDb() {
       "ALTER TABLE agent_runs ADD COLUMN accepted_at TEXT NOT NULL DEFAULT ''",
       "ALTER TABLE agent_runs ADD COLUMN applied_sha TEXT NOT NULL DEFAULT ''",
       "ALTER TABLE agent_runs ADD COLUMN source_head TEXT NOT NULL DEFAULT ''",
+      "ALTER TABLE agent_runs ADD COLUMN base_sha TEXT NOT NULL DEFAULT ''",
     ]) {
       try { db.exec(sql); } catch (err) {
         if (!/duplicate column name/i.test(String(err.message))) throw err;
@@ -715,7 +717,7 @@ export function createAgentRun({ projectId, taskId = '', runner, requestedModel,
 }
 
 export function updateAgentRun(runId, fields = {}) {
-  const allowed = ['task_id', 'runner', 'requested_model', 'requested_effort', 'effective_model', 'effective_effort', 'status', 'phase', 'pid', 'log_json', 'result_md', 'error', 'branch', 'worktree', 'changed_files_json', 'commit_sha', 'accepted_at', 'applied_sha', 'source_head', 'context_sha256', 'usage_json', 'started_at', 'finished_at'];
+  const allowed = ['task_id', 'runner', 'requested_model', 'requested_effort', 'effective_model', 'effective_effort', 'status', 'phase', 'pid', 'log_json', 'result_md', 'error', 'branch', 'worktree', 'changed_files_json', 'commit_sha', 'base_sha', 'accepted_at', 'applied_sha', 'source_head', 'context_sha256', 'usage_json', 'started_at', 'finished_at'];
   const sets = [];
   const vals = [];
   for (const [key, value] of Object.entries(fields)) {

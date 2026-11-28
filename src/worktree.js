@@ -85,13 +85,18 @@ function safeRelative(file) {
 
 /**
  * Explicit owner integration: copy only code/config files from the reviewed
- * worktree commit into the current source branch. Project-memory docs are
- * deliberately left to updateMemoryAfterTask, so source history is not
- * overwritten by the AI branch snapshot.
+ * worktree commit into the current source branch. Refuses if source HEAD moved
+ * since worktree creation, so a stale agent result cannot overwrite newer code.
+ * Project-memory docs are deliberately left to updateMemoryAfterTask, so
+ * source history is not overwritten by the AI branch snapshot.
  */
-export async function integrateWorktree({ repoPath, worktree, commitSha, files = [], message = 'studio: integrate AI changes' }) {
+export async function integrateWorktree({ repoPath, worktree, commitSha, baseHead, files = [], message = 'studio: integrate AI changes' }) {
+  if (!baseHead) throw new Error('Не зафиксирован base HEAD AI-ветки; применение отменено.');
   const source = await inspectRepo(repoPath);
   if (!source.head) throw new Error('Source repository не имеет HEAD');
+  if (source.head !== baseHead) {
+    throw new Error(`Source HEAD изменился после создания AI-ветки (${baseHead} → ${source.head}). Применение отменено без изменения файлов; перезапустите задачу на актуальном HEAD.`);
+  }
   if (source.dirty) throw new Error('Source repository содержит незакоммиченные изменения. Сначала зафиксируйте или уберите их; интеграция отменена.');
   const worktreeState = await inspectRepo(worktree);
   if (worktreeState.error) throw new Error(worktreeState.error);

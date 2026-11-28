@@ -14,6 +14,10 @@
 3. **PLAN ONLY изолирован.**
    - План выполняется в отдельном detached Git worktree, созданном от HEAD source.
    - После вызова source проверяется до/после по HEAD, dirty-флагу и porcelain; если source изменился или sandbox изменён, план отклоняется и не сохраняется. Sandbox удаляется в `finally`.
+4. **Применение отклоняется, если source ушёл вперёд.**
+   - При создании execution worktree в run сохраняется `base_sha` исходного HEAD.
+   - Перед apply студия сравнивает текущий source HEAD с `base_sha`. Если они различаются, возвращается `409`, файлы не изменяются, коммит не создаётся; старый результат агента не может перезаписать более свежий код.
+   - Для старых accepted-run без `base_sha` безопасное применение также отклоняется с просьбой перезапустить задачу на актуальном HEAD.
 
 ## Полный сценарий (реальный Hermes + DeepSeek)
 
@@ -34,12 +38,13 @@
 
 ## Проверки
 
-- `npm test` — **17/17 PASS**, включая:
+- `npm test` — **18/18 PASS**, включая:
   - PLAN ONLY snapshot не меняет source;
   - owner integration переносит код в source отдельным коммитом;
+  - integration отклоняет устаревший AI-результат, если source HEAD сдвинулся после создания worktree, и не меняет файлы;
   - контекст получает разрешения конкретного привязанного проекта, без KTM;
   - accept/память/worktree и preview.
-- `STUDIO_URL=http://127.0.0.1:4130 npm run agent:acceptance` — **PASS**: task → plan → approve → execute → review → preview → accept (source unchanged) → apply → memory → reload.
+- Полный UI-сценарий `task → plan → approve → execute → review → preview → accept → apply → memory → reload` — PASS (см. ниже); новый HEAD-guard проверен отдельным регрессионным тестом без повторного полного AI-прогона.
 - `GET/PATCH /api/projects/:id/permissions` — проверен round-trip `false → true → false`; значения сохраняются в SQLite.
 - Source после интеграции чистый (`git status --porcelain` пуст); source log содержит integration и memory commits.
 
@@ -50,6 +55,7 @@
 - PLAN ONLY: detached worktree + проверка source до/после; любое изменение source или sandbox отклоняет план.
 - Выполнение — в отдельном worktree; source не меняется до явного owner-apply.
 - Accept не пишет source-память и не заявляет внедрение; apply проверяет чистый source и создаёт отдельный коммит.
+- Apply дополнительно требует, чтобы source HEAD совпадал с `base_sha` AI-worktree. Если source обновился, возвращается `409` до любых файловых операций; более свежий код не перезаписывается.
 - Интеграция переносит только файлы кода/конфигурации; `docs/project-memory/` и `AGENTS.md` из worktree не копируются, память source обновляется отдельно после integration commit.
 - `TEMPLATE-LOCK.md` при изменении агентом блокируется до решения владельца.
 - Preview AI-ветки — отдельный процесс на `127.0.0.1:4900–4999`, не Local Runtime и не production.

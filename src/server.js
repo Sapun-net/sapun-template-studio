@@ -527,12 +527,15 @@ const server = http.createServer(async (req, res) => {
         if (!run || run.status !== 'ACCEPTED' || !run.worktree || !run.commit_sha) {
           json(res, 409, { error: 'Нет одобренного worktree/commit для интеграции' }); return;
         }
+        if (!run.base_sha) {
+          json(res, 409, { error: 'Не зафиксирован base HEAD AI-ветки; безопасное применение невозможно. Перезапустите задачу на актуальном source HEAD.' }); return;
+        }
         const repo = getProjectRepo(projectId);
         if (!repo?.repo_path) { json(res, 409, { error: 'Source repository не привязан' }); return; }
         try {
           const integration = await integrateWorktree({
             repoPath: repo.repo_path, worktree: run.worktree, commitSha: run.commit_sha,
-            files: run.changed_files || [], message: `studio: integrate ${task.title}`,
+            baseHead: run.base_sha, files: run.changed_files || [], message: `studio: integrate ${task.title}`,
           });
           let memoryResult;
           try {
@@ -700,7 +703,7 @@ const server = http.createServer(async (req, res) => {
             });
             updateAgentRun(run.id, {
               status: 'EXECUTING', phase: 'execute', branch: worktreeInfo.branch, worktree: worktreeInfo.worktree,
-              started_at: nowIso(), error: '',
+              base_sha: worktreeInfo.baseHead, started_at: nowIso(), error: '',
             });
             updateProjectTask(task.id, { status: 'IN_PROGRESS', branch: worktreeInfo.branch });
             const onLog = (entry) => {
