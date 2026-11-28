@@ -623,6 +623,12 @@ const server = http.createServer(async (req, res) => {
         } catch (err) { json(res, 409, { error: err.message, runners }); return; }
         let task = body.taskId ? getProjectTask(String(body.taskId)) : null;
         if (task && task.project_id !== projectId) { json(res, 404, { error: 'Задача не найдена' }); return; }
+        if (task) {
+          const editedDescription = String(body.description || '').trim();
+          if (editedDescription && editedDescription !== task.description) {
+            task = updateProjectTask(task.id, { description: editedDescription });
+          }
+        }
         if (!task) {
           const description = String(body.description || '').trim();
           if (!description) { json(res, 400, { error: 'Опишите задачу для плана' }); return; }

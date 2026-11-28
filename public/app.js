@@ -1898,6 +1898,7 @@ function agentHtml(project, data) {
       <p class="hint">${hermes?.connected ? `Фактический маршрут: Hermes CLI · provider <code>deepseek</code> · ${esc(hermes.version)}. Модели и effort получены из реального каталога DeepSeek.` : `<span class="runtime-error-inline">${esc(hermes?.error || 'Hermes недоступен')}</span>`}</p>
       <label>Задача<select class="input" id="agent-task-select"><option value="">— Новая задача —</option>${tasks.map((t) => `<option value="${esc(t.id)}" ${t.id === S.agent.selectedTaskId ? 'selected' : ''}>${esc(t.title)} · ${esc(t.status)}</option>`).join('')}</select></label>
       <label>Описание задачи<textarea class="textarea" id="agent-task-text" placeholder="Опишите улучшение обычным языком">${esc(selectedTask?.description || '')}</textarea></label>
+      <p class="hint">Можно дописать замечания в описание выбранной задачи; изменения сохранятся при подготовке плана.</p>
       <div class="form-actions"><span class="hint">По умолчанию сначала план. Утверждение и изменение кода — отдельные действия.</span><button class="btn btn-accent" id="agent-plan-btn" ${canPlan ? '' : 'disabled'}>Подготовить план</button></div>
       ${!repo?.repo_path ? '<p class="runtime-error">Сначала привяжите Git-репозиторий во вкладке «Память».</p>' : ''}
       <div id="agent-job"></div>
