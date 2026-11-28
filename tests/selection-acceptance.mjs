@@ -1,5 +1,6 @@
 import { chromium } from 'playwright-core';
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,13 +13,6 @@ const GOCART = 'cnd_617b0d9735fe4728';
 const PORT = 4317;
 const BASE = `http://127.0.0.1:${PORT}`;
 const OUT = path.join(REPO, 'docs/pilot');
-
-function run(cmd, args) {
-  return new Promise((resolve, reject) => execFile(cmd, args, { cwd: REPO }, (err, stdout, stderr) => {
-    if (err) reject(new Error(`${cmd}: ${stderr || err.message}`));
-    else resolve(stdout);
-  }));
-}
 
 async function waitHealth() {
   for (let i = 0; i < 60; i += 1) {
@@ -39,7 +33,10 @@ let errors = [];
 
 try {
   await fsp.mkdir(dataDir, { recursive: true });
-  await run('sqlite3', [path.join(REPO, 'data/studio.db'), `.backup '${path.join(dataDir, 'studio.db')}'`]);
+  const sourceDb = new DatabaseSync(path.join(REPO, 'data/studio.db'));
+  const copyDb = path.join(dataDir, 'studio.db');
+  sourceDb.exec(`VACUUM INTO '${copyDb.replace(/'/g, "''")}'`);
+  sourceDb.close();
   await fsp.symlink(path.join(REPO, 'data/media'), path.join(dataDir, 'media'), 'dir');
 
   child = spawn(process.execPath, ['src/server.js'], {
