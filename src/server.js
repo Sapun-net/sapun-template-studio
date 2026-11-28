@@ -23,7 +23,7 @@ import { runFidelityReview } from './fidelity.js';
 import { serveDir } from './static-preview.js';
 import { describeRuntime, startRuntime, stopRuntime, restartRuntime, reconcileRuntimes, stopAllRuntimes } from './runtime.js';
 import { discoverRunners, validateSelection, planWithHermes, executeWithHermes, stopRun, isRunAlive } from './agent-runner.js';
-import { inspectRepo, ensureProjectMemory, readProjectMemory, buildAgentContext, updateMemoryAfterTask } from './project-memory.js';
+import { inspectRepo, ensureProjectMemory, readProjectMemory, buildAgentContext, updateMemoryAfterTask, recordReleaseMemory } from './project-memory.js';
 import { createWorktree, statusWorktree, commitWorktree, diffPatch } from './worktree.js';
 import { startWorktreePreview, stopWorktreePreview, getWorktreePreview, listWorktreePreviews, stopAllWorktreePreviews } from './worktree-preview.js';
 import {
@@ -741,7 +741,16 @@ const server = http.createServer(async (req, res) => {
           const task = getProjectTask(String(body.taskId));
           if (task?.project_id === projectId) updateProjectTask(task.id, { status: 'RELEASED', released_sha: String(body.sha) });
         }
-        json(res, 201, { release, project: getProject(projectId) });
+        let memoryWarning = '';
+        const repo = getProjectRepo(projectId);
+        if (repo?.repo_path) {
+          try {
+            await recordReleaseMemory({ repoPath: repo.repo_path, release });
+            const state = await inspectRepo(repo.repo_path);
+            updateProjectRepo(projectId, { head_sha: state.head, status: state.dirty ? 'linked_dirty' : 'linked', last_checked_at: nowIso() });
+          } catch (err) { memoryWarning = err.message; }
+        }
+        json(res, 201, { release, project: getProject(projectId), memoryWarning });
         return;
       }
 

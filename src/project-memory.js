@@ -195,6 +195,27 @@ export async function updateMemoryAfterTask({ repoPath, project, task, run, chan
   return { updated, commitSha };
 }
 
+export async function recordReleaseMemory({ repoPath, release }) {
+  const root = path.resolve(repoPath);
+  const file = path.join(root, MEMORY_DIR, 'RELEASES.md');
+  const current = await fsp.readFile(file, 'utf8').catch(() => '# Релизы\n');
+  const date = release.released_at || release.releasedAt || new Date().toISOString();
+  const checks = Array.isArray(release.checks) && release.checks.length ? release.checks.map((c) => `  - ${c.label || c}`).join('\n') : '  - не указаны';
+  const section = `## ${release.version || release.sha.slice(0, 10)} — ${date}\n\n- Environment: ${release.environment || 'preview'}\n- Git SHA: ${release.sha}\n- URL: ${release.url || '—'}\n- PR: ${release.pr_url || release.prUrl || '—'}\n- Summary: ${release.summary || '—'}\n- Checks:\n${checks}\n- Rollback: ${release.rollback || 'не указан'}\n`;
+  const marker = '<!-- managed:RELEASES.md -->';
+  const body = current.includes(marker) ? `${current.trimEnd()}\n\n${section}` : `${current.trimEnd()}\n\n${marker}\n\n${section}`;
+  await fsp.writeFile(file, body, 'utf8');
+  let commitSha = '';
+  try {
+    await git(root, ['add', '--', `${MEMORY_DIR}/RELEASES.md`]);
+    await git(root, ['-c', 'user.name=SAPUN Site Studio', '-c', 'user.email=studio@localhost', 'commit', '-m', `docs: record release ${release.version || release.sha.slice(0, 10)}`]);
+    commitSha = (await git(root, ['rev-parse', 'HEAD'])).output;
+  } catch (err) {
+    throw new Error(`Релиз записан, но RELEASES.md не закоммичен: ${err.message}`);
+  }
+  return { commitSha };
+}
+
 export function assertMemoryPath(repoPath, target) {
   if (!isInside(repoPath, target)) throw new Error('Путь вне репозитория проекта');
   return target;
