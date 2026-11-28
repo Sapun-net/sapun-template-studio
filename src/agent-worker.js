@@ -196,10 +196,10 @@ function callbacks(runId, attemptId, worktree = '') {
 }
 
 function createControl(attempt, run, task, resumeSession) {
-  const saved = new Map((run.progress?.planSteps || []).map((step) => [step.id, step]));
+  const saved = new Map((run.progress?.planSteps || []).map((step) => [step.label, step]));
   let steps = attempt.phase === 'execute' ? approvedPlanSteps(task.plan_md || run.result_md).map((step) => {
-    const previous = saved.get(step.id);
-    return previous?.label === step.label && ['done', 'attention', 'error'].includes(previous.state)
+    const previous = saved.get(step.label);
+    return previous && ['done', 'attention', 'error'].includes(previous.state)
       ? { ...step, state: previous.state === 'done' ? 'attention' : previous.state,
         evidence: previous.state === 'done' ? 'Проверка прошла в прошлой попытке.' : previous.evidence } : step;
   }) : [];
@@ -340,6 +340,7 @@ async function main() {
   const task = getProjectTask(run.task_id);
   const log = (_step, message) => recordEvent(attempt.id, 'technical', message);
   const control = createControl(attempt, run, task, payload.resumeSession);
+  setAttemptActivity(attempt.id, null, { metrics: { workerPid: process.pid } });
   const heartbeat = setInterval(() => {
     attemptHeartbeat(attempt.id);
     if (getAttempt(attempt.id).stop_requested_at) stopRun(run.id);
@@ -348,14 +349,14 @@ async function main() {
     const args = { ...payload, run, task, runId: run.id, project: getProject(run.project_id), log, control };
     if (attempt.phase === 'plan') await runPlanJob(args);
     else await runExecutionJob(args);
-    finishAttempt(attempt.id, 'done');
+    finishAttempt(attempt.id, 'done', { receiptTokens: getAgentRun(run.id)?.usage });
   } catch (error) {
     const status = errorStatus(error);
     if (getAgentRun(run.id)?.status !== status) {
       updateAgentRun(run.id, { status, pid: 0, error: error.message, finished_at: nowIso() });
     }
     finishAttempt(attempt.id, status === 'STOPPED' ? 'stopped' : status === 'UNCONFIRMED' ? 'unknown' : 'error',
-      { error: error.message, confirmed: status !== 'UNCONFIRMED' });
+      { error: error.message, confirmed: status !== 'UNCONFIRMED', receiptTokens: error.tokens });
   } finally {
     clearInterval(heartbeat);
   }

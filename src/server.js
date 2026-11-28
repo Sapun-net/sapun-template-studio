@@ -1,6 +1,9 @@
 import http from 'node:http';
 import { spawn } from 'node:child_process';
-import { reserveAttempt, getAttempt, finishAttempt, runView, requestAttemptStop, readEvents, recordEvent, setAttemptActivity } from './agent-state.js';
+import { reserveAttempt, getAttempt, finishAttempt, runView, requestAttemptStop, readEvents, recordEvent, setAttemptActivity,
+  ownershipEvidence, claimStaleAttempt, adoptLegacyAttempt, releaseAttemptManually, WORKER_TIMEOUT_MS } from './agent-state.js';
+import { approvedPlanSteps } from './plan-tracking.js';
+import { pidAlive, workerAlive, worktreeProcesses, verifyLegacyQuiescent, hermesSessionsEnded, legacySessionIds } from './agent-quiescence.js';
 import path from 'node:path';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -124,9 +127,18 @@ async function inspectRunWorktree(run, projectId) {
   };
 }
 
+// Runs that never tracked steps still show the whole approved plan; nothing in it is marked as done.
+function withPlan(view) {
+  if (view.progress?.planSteps?.length) return view;
+  const plan = getProjectTask(view.task_id)?.plan_md;
+  if (!plan || String(view.phase || '').toLowerCase() !== 'execute') return view;
+  const planSteps = approvedPlanSteps(plan).map((step) => (step.state === 'pending' ? { ...step, state: 'manual' } : step));
+  return { ...view, progress: { ...view.progress, planSteps } };
+}
+
 function runSnapshot(runId) {
   const run = getAgentRun(runId);
-  return { run: runView(run), task: getProjectTask(run.task_id), preview: getWorktreePreview(runId) };
+  return { run: withPlan(runView(run)), task: getProjectTask(run.task_id), preview: getWorktreePreview(runId) };
 }
 
 function launchAgentAttempt(res, run, options, payload) {
@@ -179,7 +191,8 @@ async function recoverAgentAttempt(run, attempt, stop) {
         changed_files_json: files, progress_json: { ...run.progress, changedCount: files.length } });
       if (run.phase === 'execute') updateProjectTask(run.task_id, { status: 'APPROVED', changed_files_json: files });
       setAttemptActivity(attempt.id, null, { signal: true, metrics: { settlementConfirmed: true } });
-      finishAttempt(attempt.id, stopped ? 'stopped' : 'error', { error: stopped ? '' : message });
+      finishAttempt(attempt.id, stopped ? 'stopped' : 'error', { error: stopped ? '' : message,
+        receiptTokens: { input: terminal.metrics?.input, output: terminal.metrics?.output } });
       db.exec('COMMIT');
     } catch (error) { db.exec('ROLLBACK'); throw error; }
   } catch {
@@ -779,7 +792,7 @@ const server = http.createServer(async (req, res) => {
 
       if (rest === '/agent' && req.method === 'GET') {
         const cached = getAgentCapabilities('hermes');
-        const runs = getAgentRuns(projectId).map((run) => runView(run, { events: false }));
+        const runs = getAgentRuns(projectId).map((run) => withPlan(runView(run, { events: false })));
         const watching = runs.some((run) => run.active);
         const runners = watching && cached?.payload ? [cached.payload] : await discoverRunners();
         const hermes = runners.find((r) => r.id === 'hermes');
@@ -900,6 +913,19 @@ const server = http.createServer(async (req, res) => {
         let worktree;
         try { worktree = await resolveSafeRunWorktree(run, repo); }
         catch (err) { json(res, 409, { error: `Сохранённый worktree недоступен: ${err.message}` }); return; }
+        {
+          // Never start a second agent on a worktree unless the first one is provably gone.
+          const refuse = (reason, code) => json(res, 409, { error: reason, code, recovery: runView(run, { events: false }).recovery });
+          const evidence = ownershipEvidence(run.id);
+          if (!evidence.ok) { refuse(evidence.reason, evidence.code); return; }
+          if (pidAlive(run.pid)) { refuse(`Процесс предыдущего запуска (PID ${run.pid}) ещё работает.`, 'PROCESS_ALIVE'); return; }
+          const scan = await worktreeProcesses(worktree);
+          if (scan.error) { refuse(scan.error, 'SCAN_FAILED'); return; }
+          if (scan.processes.length) {
+            refuse(`В рабочей копии работают процессы (${scan.processes.map((p) => `${p.command} ${p.pid}`).join(', ')}). Новая попытка не запущена.`, 'WORKTREE_BUSY');
+            return;
+          }
+        }
         const discovery = (await discoverRunners()).find((r) => r.id === 'hermes');
         let selectedModel;
         try { selectedModel = validateSelection(discovery, { model: run.requested_model, effort: run.requested_effort }); }
@@ -990,15 +1016,70 @@ const server = http.createServer(async (req, res) => {
         const body = await readBody(req);
         const run = getAgentRun(String(body.runId || ''));
         if (!run || run.project_id !== projectId) { json(res, 404, { error: 'AI run не найден' }); return; }
-        const attempt = runView(run).attempt;
         const stop = rest === '/agent/stop';
-        if (attempt?.outcome === 'unknown' && attempt.metrics.sessionId && attempt.metrics.admissionId) {
-          recordEvent(attempt.id, 'status', stop ? 'Повторно проверяю возможность прервать эту сессию.' : 'Проверяю состояние этой сессии.');
-          void recoverAgentAttempt(run, attempt, stop);
+        const view = runView(run, { events: false });
+        if (!view.attempts.length) {
+          // Run created before attempt tracking: adopt it only on positive evidence.
+          if (stop || !view.recovery.canReconcile) { json(res, 409, { error: 'Для этой попытки команда недоступна.' }); return; }
+          const proof = await verifyLegacyQuiescent(run);
+          if (!proof.ok) {
+            json(res, 409, { error: proof.reason, code: 'LEGACY_UNVERIFIED', manualRelease: true, recovery: view.recovery }); return;
+          }
+          adoptLegacyAttempt(run, { outcome: run.status === 'STOPPED' ? 'stopped' : 'error', evidence: proof.evidence, sessionIds: proof.sessionIds });
+          json(res, 202, runSnapshot(run.id));
+          return;
+        }
+        let attempt = view.attempt;
+        const silent = attempt && !attempt.outcome && Date.now() - Date.parse(attempt.worker_seen_at) > WORKER_TIMEOUT_MS;
+        if (silent && !(await workerAlive(attempt))) {
+          claimStaleAttempt(attempt.id);
+          attempt = getAttempt(attempt.id);
+        }
+        if (attempt?.outcome === 'unknown') {
+          if (attempt.metrics.sessionId && attempt.metrics.admissionId) {
+            recordEvent(attempt.id, 'status', stop ? 'Повторно проверяю возможность прервать эту сессию.' : 'Проверяю состояние этой сессии.');
+            void recoverAgentAttempt(getAgentRun(run.id), attempt, stop);
+          } else {
+            json(res, 409, { error: 'Нет идентификаторов сессии Hermes: Studio не может подтвердить остановку агента, новый запуск заблокирован.',
+              code: 'NO_SESSION_IDS', manualRelease: true, recovery: runView(getAgentRun(run.id), { events: false }).recovery });
+            return;
+          }
         } else if (stop && attempt && !attempt.outcome && attempt.activity !== 'finalizing') {
           requestAttemptStop(attempt.id);
         } else {
           json(res, 409, { error: 'Для этой попытки команда недоступна.' }); return;
+        }
+        json(res, 202, runSnapshot(run.id));
+        return;
+      }
+
+      if (rest === '/agent/release-manual' && req.method === 'POST') {
+        // Last resort when no receipt can be read. The owner asserts; Studio still checks the machine.
+        const body = await readBody(req);
+        const run = getAgentRun(String(body.runId || ''));
+        if (!run || run.project_id !== projectId) { json(res, 404, { error: 'AI run не найден' }); return; }
+        if (body.confirm !== true) { json(res, 400, { error: 'Нужно явное подтверждение владельца.' }); return; }
+        const view = runView(run, { events: false });
+        if (!view.recovery.canManualRelease) { json(res, 409, { error: 'Для этого запуска ручное подтверждение недоступно.' }); return; }
+        const refuse = (reason) => json(res, 409, { error: reason, code: 'RELEASE_REFUSED' });
+        if (pidAlive(run.pid)) { refuse(`Процесс запуска (PID ${run.pid}) ещё работает.`); return; }
+        if (view.attempt && await workerAlive(view.attempt)) { refuse('Исполнитель Studio ещё работает.'); return; }
+        const ledger = legacySessionIds(run);
+        if (ledger.length) {
+          const sessions = hermesSessionsEnded(ledger);
+          if (sessions.open?.length) { refuse(sessions.reason); return; }
+        }
+        const scan = await worktreeProcesses(run.worktree);
+        if (scan.error) { refuse(scan.error); return; }
+        if (scan.processes.length) { refuse(`В рабочей копии работают процессы: ${scan.processes.map((p) => `${p.command} ${p.pid}`).join(', ')}.`); return; }
+        if (!view.attempts.length) {
+          adoptLegacyAttempt(run, { outcome: run.status === 'STOPPED' ? 'stopped' : 'error', source: 'owner-confirmed' });
+        } else {
+          const note = 'Владелец подтвердил, что агент не работает. Studio проверила процессы рабочей копии и сессии Hermes.';
+          if (!view.attempt.outcome) claimStaleAttempt(view.attempt.id);
+          if (!releaseAttemptManually(view.attempt.id, note)) { refuse('Состояние попытки изменилось. Обновите карточку.'); return; }
+          updateAgentRun(run.id, { status: 'ERROR', error: note, pid: 0, finished_at: nowIso() });
+          if (run.phase === 'execute') updateProjectTask(run.task_id, { status: 'APPROVED' });
         }
         json(res, 202, runSnapshot(run.id));
         return;

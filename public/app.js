@@ -2549,18 +2549,31 @@ function agentPlanProgress(run) {
     !run.active && step.state === 'current' ? { ...step, state: 'attention', evidence: 'Завершение пункта не подтверждено.' } : step);
   if (!steps.length) return '';
   const labels = { pending: 'Ожидает', current: 'Выполняется', done: 'Выполнен',
-    attention: 'Требует внимания', error: 'Ошибка' };
-  return `<section class="agent-plan-progress"><h4>Утверждённый план</h4><ol>${steps.map((step) => `
-    <li><span>${esc(step.label)}${step.evidence ? `<small>${esc(step.evidence)}</small>` : ''}</span>
-    <span class="badge ${step.state === 'done' ? 'ok' : step.state === 'error' ? 'err' : 'accent'}">${esc(labels[step.state])}</span></li>`).join('')}</ol></section>`;
+    attention: 'Требует внимания', error: 'Ошибка', manual: 'Проверяет владелец' };
+  const kinds = { criterion: 'Критерий приёмки', constraint: 'Ограничение' };
+  const items = steps.filter((step) => step.kind !== 'heading');
+  const confirmed = items.filter((step) => step.state === 'done').length;
+  return `<section class="agent-plan-progress"><h4>Утверждённый план</h4>
+    <p class="hint">Пунктов: ${items.length}. Подтверждено проверяемыми событиями: ${confirmed}. Пункты без файла или команды проверки Studio не отмечает: их принимает владелец.</p>
+    <ol>${steps.map((step) => step.kind === 'heading'
+    ? `<li class="plan-heading" data-plan-heading><strong>${esc(step.label)}</strong></li>`
+    : `<li data-plan-kind="${esc(step.kind || 'task')}" data-plan-state="${esc(step.state)}" style="margin-left:${(step.level || 0) * 14}px"><span>${kinds[step.kind] ? `<em class="badge">${esc(kinds[step.kind])}</em> ` : ''}${esc(step.label)}${step.evidence ? `<small>${esc(step.evidence)}</small>` : ''}</span>
+    <span class="badge ${step.state === 'done' ? 'ok' : step.state === 'error' ? 'err' : 'accent'}">${esc(labels[step.state] || labels.manual)}</span></li>`).join('')}</ol></section>`;
 }
 
 function agentAttemptHtml(run) {
   const attempt = run.attempt;
   if (!attempt) return '';
   const metrics = attempt.metrics || {};
-  const tokens = metrics.input !== undefined || metrics.output !== undefined
-    ? (metrics.input || 0) + (metrics.output || 0) : run.usage?.total;
+  const usage = run.usage_view || {};
+  const fmt = (value) => new Intl.NumberFormat('ru-RU').format(value);
+  const source = { receipt: 'по квитанции Hermes', session: 'по счётчику сессии', legacy: 'по данным запуска до учёта попыток; может быть неполным' };
+  const current = usage.attempt?.tokens;
+  const total = usage.task?.tokens;
+  const tokenCell = (value, note) => value === null || value === undefined
+    ? '<span class="hint">Нет подтверждённых данных</span>' : `${esc(fmt(value))}${note ? `<small>${esc(note)}</small>` : ''}`;
+  const spend = usage.task || {};
+  const cost = typeof usage.attempt?.cost === 'number' && usage.attempt.cost > 0 ? usage.attempt.cost : null;
   const date = (value) => value ? esc(new Date(value).toLocaleString('ru-RU', {
     day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit',
   })) : '—';
@@ -2571,8 +2584,9 @@ function agentAttemptHtml(run) {
     <div><dt>Последнее действие</dt><dd>${date(run.progress?.last_progress_at)}</dd></div>
     <div><dt>Изменено файлов</dt><dd>${esc(run.active ? (metrics.changedCount ?? '—') : (run.progress?.changedCount ?? metrics.changedCount ?? run.changed_files?.length ?? '—'))}</dd></div>
     <div><dt>Вызовы модели</dt><dd>${esc(metrics.calls ?? '—')}</dd></div>
-    <div><dt>Токены</dt><dd>${tokens === undefined ? '—' : esc(new Intl.NumberFormat('ru-RU').format(tokens))}</dd></div>
-    ${typeof metrics.cost === 'number' ? `<div><dt>Стоимость</dt><dd>${esc(new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'USD', maximumFractionDigits: 6 }).format(metrics.cost))}</dd></div>` : ''}
+    <div><dt>Токены · эта попытка</dt><dd data-usage-attempt>${tokenCell(current, source[usage.attempt?.source])}</dd></div>
+    <div><dt>Токены · вся задача</dt><dd data-usage-task>${tokenCell(total, spend.partial ? `подтверждено ${spend.confirmedAttempts} из ${spend.attempts} попыток` : (spend.attempts > 1 ? `попыток: ${spend.attempts}` : ''))}</dd></div>
+    ${cost !== null ? `<div><dt>Стоимость · эта попытка</dt><dd>${esc(new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'USD', maximumFractionDigits: 6 }).format(cost))}</dd></div>` : ''}
   </dl>`;
 }
 
@@ -2611,13 +2625,16 @@ function agentRunHtml(run, tasks, preview = null) {
   const canReview = run.status === 'REVIEW' && task?.status === 'REVIEW';
   const canApply = run.status === 'ACCEPTED' && task?.status === 'ACCEPTED';
   const canPreview = ['REVIEW', 'ACCEPTED', 'COMPLETED'].includes(run.status);
-  const canResume = !run.active && ['ERROR', 'STOPPED'].includes(run.status)
+  const recovery = run.recovery || {};
+  const canResume = !run.active && recovery.canResume === true && ['ERROR', 'STOPPED'].includes(run.status)
     && String(run.phase || '').toLowerCase() === 'execute'
     && task?.status === 'APPROVED' && Boolean(run.worktree) && Boolean(task?.plan_md || run.result_md);
+  const resumeBlocked = !run.active && ['ERROR', 'STOPPED'].includes(run.status) && !canResume && Boolean(recovery.reason);
   const statusLabel = run.activity === 'running' && run.phase === 'plan' ? 'Планирование'
     : AGENT_ACTIVITY[run.activity] || runStatusLabel(run);
   const statusKind = run.status === 'ERROR' || run.activity === 'unconfirmed' ? 'err' : (isSuccessfulResult ? 'ok' : 'accent');
-  const canReconcile = run.attempt?.outcome === 'unknown' && run.attempt.metrics?.sessionId && run.attempt.metrics?.admissionId;
+  const canReconcile = recovery.canReconcile === true;
+  const canManualRelease = recovery.canManualRelease === true;
   const canStop = run.active && run.attempt && !run.attempt.outcome && run.attempt.activity !== 'finalizing';
   const stopPending = canStop && run.attempt.stop_requested_at;
   return `<div class="agent-run" data-run-id="${esc(run.id)}" data-run-status="${esc(run.status)}" data-run-phase="${esc(run.phase || '')}">
@@ -2627,11 +2644,13 @@ function agentRunHtml(run, tasks, preview = null) {
           <span class="badge ${statusKind}">${esc(statusLabel)}</span><span class="hint">${esc(runPhaseLabel(run))}</span></div>
       </div>
       <div class="chip-row">
-        ${canReconcile ? '<button class="btn btn-ghost btn-sm" id="agent-reconcile">Проверить состояние</button>' : ''}
-        ${canStop || canReconcile ? `<button class="btn btn-ghost btn-sm" id="agent-stop" ${stopPending ? 'disabled' : ''}>${stopPending ? 'Останавливается…' : (run.phase === 'plan' ? 'Остановить планирование' : 'Остановить разработку')}</button>` : ''}
+        ${canReconcile ? `<button class="btn btn-ghost btn-sm" id="agent-reconcile">${recovery.state === 'legacy_unverified' ? 'Проверить предыдущий запуск' : 'Проверить состояние'}</button>` : ''}
+        ${canManualRelease ? '<button class="btn btn-ghost btn-sm" id="agent-release-manual">Подтвердить вручную, что агент не работает</button>' : ''}
+        ${canStop || (canReconcile && recovery.state !== 'legacy_unverified') ? `<button class="btn btn-ghost btn-sm" id="agent-stop" ${stopPending ? 'disabled' : ''}>${stopPending ? 'Останавливается…' : (run.phase === 'plan' ? 'Остановить планирование' : 'Остановить разработку')}</button>` : ''}
       </div>
     </div>
     <p class="hint" data-agent-refresh-status hidden></p>
+    ${resumeBlocked ? `<p class="agent-blocked" role="status" data-recovery-state="${esc(recovery.state)}"><strong>Продолжение заблокировано.</strong> ${esc(recovery.reason)}</p>` : ''}
     ${run.activity === 'unconfirmed' ? '<p class="hint">Studio проверяет, доступно ли состояние агента. Продолжение станет доступно после подтверждения завершения предыдущей попытки.</p>' : ''}
     ${agentAttemptHtml(run)}
     <p class="agent-facts">${esc(run.runner)} · ${esc(run.effective_model || run.requested_model || 'Модель неизвестна')}
@@ -2812,6 +2831,16 @@ function bindAgentRun(project, runId, startPlan) {
   $('#agent-execute')?.addEventListener('click', (event) => agentCommand('execute', event.currentTarget));
   $('#agent-stop')?.addEventListener('click', (event) => agentCommand('stop', event.currentTarget));
   $('#agent-reconcile')?.addEventListener('click', (event) => agentCommand('reconcile', event.currentTarget));
+  $('#agent-release-manual')?.addEventListener('click', async (event) => {
+    if (!window.confirm('Подтвердить, что AI-агент для этого запуска не работает? Studio ещё раз проверит процессы рабочей копии и сессии Hermes. Если вы ошибётесь, две копии агента могут менять одни файлы.')) return;
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      const snapshot = await api(`/api/projects/${project.id}/agent/release-manual`, { method: 'POST', body: { runId, confirm: true } });
+      applyAgentSnapshot(project, snapshot, startPlan);
+      watchAgentRun(project, runId, startPlan);
+    } catch (err) { if (button.isConnected) button.disabled = false; toast(err.message, true); }
+  });
   $('#agent-preview')?.addEventListener('click', async () => {
     const run = current();
     try {

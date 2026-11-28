@@ -165,7 +165,7 @@ try {
   assert.ok(done.run.commit_sha);
   assert.equal(done.run.worktree, worktree);
   assert.equal(done.run.attempts.length, 4);
-  assert.equal(done.run.progress.planSteps[1].state, 'done');
+  assert.equal(done.run.progress.planSteps.find((step) => step.commands.includes('npm test')).state, 'done');
   assert.match(await fs.readFile(path.join(worktree, 'site/index.html'), 'utf8'), /Попытка 3/);
   assert.doesNotMatch(await fs.readFile(path.join(item.repo, 'site/index.html'), 'utf8'), /Попытка/);
 

@@ -643,3 +643,7 @@ body.viewer-open { overflow: hidden; }
 .agent-attempts { list-style: none; margin: 8px 0; padding: 0; font-size: .8rem; }
 .agent-attempts > li { padding: 6px 0; border-top: 1px solid var(--line); }
 .agent-attempts > li > button { margin-left: 8px; }
+
+.agent-blocked { margin: 12px 0; padding: 10px 14px; border: 1px solid #e7c98f; border-left: 4px solid #c98a1a; border-radius: 9px; background: #fffaf0; font-size: .84rem; line-height: 1.5; }
+.agent-plan-progress .plan-heading { list-style: none; margin-top: 10px; padding-top: 6px; border-top: 1px solid var(--line, #e3e0da); }
+.agent-observation small { display: block; color: var(--muted, #6b6760); font-size: .72rem; }

@@ -14,6 +14,16 @@ if (args[0] === 'config') {
 }
 
 const send = (type, payload = {}) => console.log(JSON.stringify({ type, ...payload }));
+if (args.includes('--inspect-session')) {
+  // Receipt inspection used after the Studio worker is lost. The mode file lets a test choose the answer.
+  const modeFile = path.join(process.env.HERMES_HOME || '.', 'inspect-mode');
+  const mode = fs.existsSync(modeFile) ? fs.readFileSync(modeFile, 'utf8').trim() : 'terminal';
+  if (mode === 'terminal') {
+    send('settled', { outcome: 'completed', confirmed: true, metrics: { calls: 3, input: 1000, output: 100 } });
+    process.exit(0);
+  }
+  process.exit(1);
+}
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const prompt = fs.readFileSync(arg('--query-file'), 'utf8');
 const plan = prompt.includes('# MODE: PLAN ONLY');
@@ -22,7 +32,8 @@ const countFile = path.join(cwd, '.fixture', 'attempt.json');
 const previous = fs.existsSync(countFile) ? JSON.parse(fs.readFileSync(countFile, 'utf8')) : { count: 0, calls: 0 };
 const count = previous.count + 1;
 let calls = 0;
-const metrics = () => ({ calls, input: calls * 480, output: calls * 18 });
+const lagging = prompt.includes('LAGGING_METRICS');
+const metrics = () => (lagging ? { calls: 0, input: 0, output: 0 } : { calls, input: calls * 480, output: calls * 18 });
 const session = args.includes('--resume') ? arg('--resume') : `fixture-session-${process.pid}`;
 function persist() {
   fs.writeFileSync(countFile, JSON.stringify({ count, calls: previous.calls + calls, session,
