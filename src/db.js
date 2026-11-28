@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import { DATA_DIR, ensureDir, id, nowIso } from './util.js';
 import { describeCandidatePreview } from './preview.js';
+import { exportTaskAttachmentsSync } from './attachments.js';
 
 let db;
 
@@ -829,6 +830,10 @@ export function exportBundle(pid) {
     lock: project.lock?.content_md || null,
     builds: project.builds.map((b) => ({ id: b.id, status: b.status, workspace_path: b.workspace_path, created_at: b.created_at })),
     reviews: project.reviews.map((r) => ({ id: r.id, status: r.status, report: r.report, created_at: r.created_at })),
+    tasks: project.tasks.map((task) => ({
+      ...task,
+      attachments: exportTaskAttachmentsSync({ projectId: project.id, taskId: task.id, task }),
+    })),
   };
   d.prepare('SELECT 1').get();
   return bundle;

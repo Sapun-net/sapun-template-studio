@@ -10,7 +10,7 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "test": "node --test tests/unit.test.js tests/runtime-static.test.js tests/agent-memory.test.js",
+    "test": "node --test tests/unit.test.js tests/runtime-static.test.js tests/agent-memory.test.js tests/attachments.test.js",
     "test:agent": "node --test tests/agent-memory.test.js",
     "test:integration": "node --test tests/integration.test.js",
     "viewer:acceptance": "node tests/viewer-acceptance.mjs",

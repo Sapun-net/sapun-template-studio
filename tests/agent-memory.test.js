@@ -11,7 +11,7 @@ const db = await import('../src/db.js');
 const memory = await import('../src/project-memory.js');
 const { createWorktree, createPlanSandbox, removePlanSandbox, statusWorktree, commitWorktree, integrateWorktree } = await import('../src/worktree.js');
 const { startWorktreePreview, stopWorktreePreview } = await import('../src/worktree-preview.js');
-const { validateSelection } = await import('../src/agent-runner.js');
+const { validateSelection, validateVisionSelection, assertVisionEvidence } = await import('../src/agent-runner.js');
 
 function git(cwd, ...args) {
   return execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim();
@@ -37,6 +37,36 @@ test('agent: capability validation never silently substitutes a model or effort'
   assert.throws(() => validateSelection(discovery, { model: 'deepseek-v4-pro', effort: 'high' }), /не найдена/);
   assert.throws(() => validateSelection(discovery, { model: 'deepseek-flash', effort: 'medium' }), /не поддерживается/);
   assert.throws(() => validateSelection({ ...discovery, connected: false, error: 'Hermes недоступен' }, { model: 'deepseek-flash', effort: 'high' }), /недоступен/i);
+});
+
+test('agent: attachments require a genuinely vision-capable model', () => {
+  const discovery = {
+    connected: true,
+    models: [
+      { id: 'deepseek-flash', efforts: ['low'], supports_vision: true },
+      { id: 'deepseek-v4-pro', efforts: ['low'], supports_vision: false },
+    ],
+  };
+  assert.equal(validateVisionSelection(discovery, { model: 'deepseek-flash', attachmentCount: 2 }).id, 'deepseek-flash');
+  assert.throws(
+    () => validateVisionSelection(discovery, { model: 'deepseek-v4-pro', attachmentCount: 2 }),
+    /не поддерживает изображения/i,
+  );
+  assert.equal(validateVisionSelection(discovery, { model: 'deepseek-v4-pro', attachmentCount: 0 }).id, 'deepseek-v4-pro');
+});
+
+test('agent: plan is rejected unless every screenshot has a successful vision result', () => {
+  const paths = ['/tmp/a.png', '/tmp/b.png'];
+  assert.doesNotThrow(() => assertVisionEvidence({ images: { analyzedPaths: paths } }, paths));
+  assert.throws(
+    () => assertVisionEvidence({ images: { analyzedPaths: [paths[0]] } }, paths),
+    /имитацию визуального анализа/i,
+  );
+  assert.throws(
+    () => assertVisionEvidence({ images: { analyzedPaths: [] } }, [paths[0]]),
+    /План отклонён/i,
+  );
+  assert.doesNotThrow(() => assertVisionEvidence({ images: {} }, []));
 });
 
 test('agent: context uses bound repo permissions, not a hardcoded KTM ban', async () => {

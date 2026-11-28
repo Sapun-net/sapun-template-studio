@@ -10,7 +10,7 @@ const S = {
   detail: null,
   busy: false,
   filters: { license: 'all', demo: 'all', source: 'all' },
-  agent: { runners: [], models: [], runs: [], tasks: [], repo: null, selectedTaskId: '' },
+  agent: { runners: [], models: [], runs: [], tasks: [], repo: null, selectedTaskId: '', drafts: {} },
   agentJob: null,
   memory: null,
   tasks: [],
@@ -1594,6 +1594,384 @@ function taskBadge(status) {
   return `<span class="badge ${kind}">${esc(label)}</span>`;
 }
 
+/* ---------------- Task composer: voice + screenshot attachments ---------------- */
+const MAX_TASK_ATTACHMENTS = 10;
+const MAX_TASK_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+let activeVoice = null;
+
+function fmtBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (n < 1024) return `${n} Б`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} КБ`;
+  return `${(n / 1024 / 1024).toFixed(1)} МБ`;
+}
+
+function attachmentUrl(projectId, taskId, attachmentId) {
+  return `/api/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/attachments/${encodeURIComponent(attachmentId)}`;
+}
+
+function sortedTaskAttachments(task) {
+  return [...(task?.attachments || [])].sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0));
+}
+
+function attachmentCardsHtml(projectId, task) {
+  return sortedTaskAttachments(task).map((a, index) => `<article class="attachment-card" data-attachment-id="${esc(a.id)}">
+    <a class="attachment-thumb" href="${esc(attachmentUrl(projectId, task.id, a.id))}" target="_blank" rel="noreferrer" title="Открыть скриншот">
+      <img src="${esc(attachmentUrl(projectId, task.id, a.id))}" alt="Скриншот №${index + 1}" loading="lazy">
+    </a>
+    <div class="attachment-card-body">
+      <div class="attachment-meta"><strong>№${index + 1} · ${esc(a.name)}</strong><span>${fmtBytes(a.size)} · ${esc(a.mime)}</span></div>
+      <label class="attachment-comment-label">Что здесь не так?<textarea class="textarea attachment-comment" data-att-comment placeholder="Коротко опишите замечание к этому снимку">${esc(a.comment || '')}</textarea></label>
+      <div class="chip-row attachment-actions"><span class="hint" data-att-comment-status></span><button type="button" class="btn btn-ghost btn-sm" data-att-delete="${esc(a.id)}">Удалить</button></div>
+    </div>
+  </article>`).join('');
+}
+
+function taskComposerHtml(task, project, { textareaId, allowAttachments = true } = {}) {
+  const taskId = task?.id || '';
+  const attachmentCount = task ? sortedTaskAttachments(task).length : 0;
+  return `<div class="task-composer" data-composer data-task-id="${esc(taskId)}" data-textarea-id="${esc(textareaId || '')}">
+    <div class="composer-toolbar">
+      <button type="button" class="btn btn-ghost btn-sm voice-btn" data-voice-toggle data-voice-target="${esc(textareaId || '')}" aria-label="Надиктовать описание по-русски">🎙 Надиктовать</button>
+      ${allowAttachments && task ? `<label class="btn btn-ghost btn-sm attachment-picker">📎 Скриншоты <span class="badge" data-att-count>${attachmentCount}</span><input type="file" data-att-file accept="image/png,image/jpeg,image/webp" multiple></label>` : `<span class="btn btn-ghost btn-sm composer-disabled" title="Сначала сохраните задачу">📎 Скриншоты <span class="badge">0</span></span>`}
+      ${task ? '<button type="button" class="btn btn-ghost btn-sm" data-save-draft>Сохранить черновик</button>' : ''}
+      <span class="composer-status" data-composer-status role="status" aria-live="polite"></span>
+    </div>
+    <p class="hint composer-hint">Chrome распознаёт речь через сервис браузера; Studio не сохраняет аудио. Если браузерный API недоступен, используйте системную диктовку macOS (Настройки → Клавиатура → Диктовка, затем Control дважды в поле).</p>
+    <div class="attachment-dropzone" data-dropzone ${task ? '' : 'aria-disabled="true"'}>Перетащите PNG, JPEG или WebP сюда · Cmd+V в поле описания</div>
+    <div class="runtime-error composer-error" data-composer-error hidden></div>
+    ${task ? `<div class="attachment-list" data-attachment-list>${attachmentCardsHtml(project.id, task)}</div>` : ''}
+  </div>`;
+}
+
+function voiceErrorMessage(code) {
+  return ({
+    'not-allowed': 'Доступ к микрофону запрещён. Разрешите микрофон для Chrome в Настройках macOS и в адресной строке.',
+    'service-not-allowed': 'Chrome не разрешил распознавание речи. Проверьте разрешение микрофона и доступ к сервису распознавания.',
+    'audio-capture': 'Микрофон не найден или занят другим приложением.',
+    'network': 'Нет связи с сервисом распознавания Chrome. Проверьте интернет или используйте системную диктовку macOS.',
+    'no-speech': 'Речь не распознана. Попробуйте снова, ближе к микрофону.',
+    'language-not-supported': 'Русский язык распознавания недоступен в этом браузере.',
+    'aborted': '',
+  })[code] || `Ошибка распознавания речи${code ? `: ${code}` : ''}.`;
+}
+
+function stopActiveVoice({ quiet = true } = {}) {
+  if (!activeVoice) return;
+  const state = activeVoice;
+  activeVoice = null;
+  state.active = false;
+  state.stoppedByUser = true;
+  try { state.recognition.stop(); } catch { /* already stopped */ }
+  state.button?.classList.remove('is-recording');
+  if (state.button) state.button.textContent = '🎙 Надиктовать';
+  if (state.status) {
+    state.status.className = quiet ? 'composer-status' : 'composer-status is-ok';
+    state.status.textContent = quiet ? '' : 'Запись остановлена. Проверьте текст.';
+  }
+}
+
+function appendVoiceTranscript(textarea, text) {
+  const chunk = String(text || '').trim();
+  if (!chunk) return;
+  const existing = textarea.value;
+  const separator = !existing ? '' : (/\s$/.test(existing) ? '' : ' ');
+  textarea.value = existing + separator + chunk;
+  textarea.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+function bindVoiceButton(button, textarea) {
+  if (!button || !textarea) return;
+  const status = button.closest('[data-composer]')?.querySelector('[data-composer-status]') || null;
+  const Speech = window.SpeechRecognition || window.webkitSpeechRecognition || null;
+  button.title = Speech
+    ? 'Надиктовать по-русски через Chrome'
+    : 'Браузерный SpeechRecognition недоступен. Используйте системную диктовку macOS.';
+  button.addEventListener('click', () => {
+    if (activeVoice?.button === button) {
+      stopActiveVoice({ quiet: false });
+      return;
+    }
+    if (!Speech) {
+      if (status) {
+        status.className = 'composer-status is-error';
+        status.textContent = 'SpeechRecognition недоступен. Используйте системную диктовку macOS: Настройки → Клавиатура → Диктовка, затем Control дважды в поле.';
+      } else toast('SpeechRecognition недоступен в этом браузере', true);
+      return;
+    }
+    stopActiveVoice();
+    const recognition = new Speech();
+    const state = { recognition, button, status, textarea, active: true, error: '', finalSeen: new Set(), hadFinal: false, stoppedByUser: false };
+    activeVoice = state;
+    recognition.lang = 'ru-RU';
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.maxAlternatives = 1;
+    button.classList.add('is-recording');
+    button.textContent = 'Запись…';
+    if (status) {
+      status.className = 'composer-status';
+      status.textContent = 'Запрос микрофона…';
+    }
+    recognition.onstart = () => {
+      button.textContent = 'Слушаю… · Остановить';
+      button.classList.add('is-recording');
+      if (status) status.textContent = 'Слушаю… Говорите по-русски.';
+    };
+    recognition.onresult = (event) => {
+      let interim = '';
+      for (let i = event.resultIndex; i < event.results.length; i += 1) {
+        const result = event.results[i];
+        const transcript = result?.[0]?.transcript || '';
+        if (result?.isFinal) {
+          const key = `${i}:${transcript}`;
+          if (!state.finalSeen.has(key)) {
+            state.finalSeen.add(key);
+            appendVoiceTranscript(textarea, transcript);
+            state.hadFinal = true;
+          }
+        } else {
+          interim += transcript;
+        }
+      }
+      if (status) status.textContent = interim.trim() ? `Слушаю: ${interim.trim().slice(0, 160)}…` : 'Слушаю…';
+    };
+    recognition.onerror = (event) => {
+      const message = voiceErrorMessage(event?.error);
+      state.error = message || '';
+      if (message && status) {
+        status.className = 'composer-status is-error';
+        status.textContent = message;
+      }
+    };
+    recognition.onend = () => {
+      const wasActive = activeVoice === state;
+      if (wasActive) activeVoice = null;
+      button.classList.remove('is-recording');
+      button.textContent = '🎙 Надиктовать';
+      if (status && (wasActive || state.stoppedByUser)) {
+        if (state.error) {
+          status.className = 'composer-status is-error';
+          status.textContent = state.error;
+        } else if (state.hadFinal) {
+          status.className = 'composer-status is-ok';
+          status.textContent = 'Диктовка добавлена в текст. Проверьте и сохраните черновик.';
+        } else if (!state.stoppedByUser) {
+          status.className = 'composer-status is-error';
+          status.textContent = 'Запись остановлена, но речь не распознана. Текст не изменён.';
+        } else {
+          status.className = 'composer-status';
+          status.textContent = 'Запись остановлена. Текст не изменён.';
+        }
+      }
+    };
+    try { recognition.start(); } catch (err) {
+      state.error = `Не удалось запустить микрофон: ${err.message}`;
+      activeVoice = null;
+      button.classList.remove('is-recording');
+      button.textContent = '🎙 Надиктовать';
+      if (status) {
+        status.className = 'composer-status is-error';
+        status.textContent = state.error;
+      }
+    }
+  });
+}
+
+function setComposerError(composer, message = '') {
+  const el = composer?.querySelector('[data-composer-error]');
+  if (!el) return;
+  el.textContent = message;
+  el.hidden = !message;
+}
+
+function replaceTaskInMemory(projectId, task) {
+  const replace = (arr) => arr?.map((item) => item.id === task.id ? task : item);
+  if (S.project) S.project.tasks = replace(S.project.tasks) || S.project.tasks;
+  S.agent.tasks = replace(S.agent.tasks) || S.agent.tasks;
+  if (!Object.prototype.hasOwnProperty.call(S.agent.drafts, task.id)) S.agent.drafts[task.id] = task.description;
+  return task;
+}
+
+function updateComposerAttachments(project, task, composer, onTaskUpdated = null) {
+  if (!composer) return;
+  const list = composer.querySelector('[data-attachment-list]');
+  if (list) list.innerHTML = attachmentCardsHtml(project.id, task);
+  const count = composer.querySelector('[data-att-count]');
+  if (count) count.textContent = sortedTaskAttachments(task).length;
+  bindAttachmentCardActions(project, task, composer, onTaskUpdated);
+}
+
+function bindAttachmentCardActions(project, task, composer, onTaskUpdated = null) {
+  if (!composer) return;
+  composer.querySelectorAll('[data-att-delete]').forEach((button) => {
+    if (button.dataset.bound === '1') return;
+    button.dataset.bound = '1';
+    button.addEventListener('click', async () => {
+      if (!window.confirm('Удалить этот скриншот из задачи?')) return;
+      setComposerError(composer, '');
+      try {
+        const data = await api(`/api/projects/${project.id}/tasks/${task.id}/attachments/${button.dataset.attDelete}`, { method: 'DELETE' });
+        task = replaceTaskInMemory(project.id, data.task);
+        updateComposerAttachments(project, task, composer, onTaskUpdated);
+        onTaskUpdated?.(task);
+        toast('Скриншот удалён');
+      } catch (err) { setComposerError(composer, err.message); }
+    });
+  });
+  composer.querySelectorAll('[data-att-comment]').forEach((input) => {
+    if (input.dataset.bound === '1') return;
+    input.dataset.bound = '1';
+    input.addEventListener('change', async () => {
+      const card = input.closest('[data-attachment-id]');
+      const status = card?.querySelector('[data-att-comment-status]');
+      try {
+        const data = await api(`/api/projects/${project.id}/tasks/${task.id}/attachments/${card.dataset.attachmentId}`, { method: 'PATCH', body: { comment: input.value } });
+        task = replaceTaskInMemory(project.id, data.task);
+        if (status) status.textContent = 'Подпись сохранена';
+      } catch (err) {
+        if (status) status.textContent = err.message;
+        setComposerError(composer, err.message);
+      }
+    });
+  });
+}
+
+async function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const data = String(reader.result || '');
+      const comma = data.indexOf(',');
+      resolve(comma >= 0 ? data.slice(comma + 1) : data);
+    };
+    reader.onerror = () => reject(reader.error || new Error('Не удалось прочитать файл'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function isImageFile(file) {
+  return /^image\//i.test(file?.type || '') || /\.(png|jpe?g|webp)$/i.test(file?.name || '');
+}
+
+function clipboardImageFiles(event) {
+  const data = event.clipboardData;
+  if (!data) return [];
+  const direct = [...(data.files || [])].filter(isImageFile);
+  if (direct.length) return direct;
+  return [...(data.items || [])]
+    .filter((item) => item.kind === 'file' && (/^image\//i.test(item.type || '') || !item.type))
+    .map((item) => item.getAsFile())
+    .filter((file) => file && isImageFile(file));
+}
+
+async function uploadScreenshotFiles(project, task, composer, files) {
+  const list = [...files || []];
+  if (!list.length) return task;
+  if (!task) { setComposerError(composer, 'Сначала сохраните задачу, затем прикрепите скриншоты.'); return task; }
+  const currentCount = sortedTaskAttachments(task).length;
+  if (currentCount + list.length > MAX_TASK_ATTACHMENTS) {
+    setComposerError(composer, `Можно прикрепить не больше ${MAX_TASK_ATTACHMENTS} снимков к одной задаче.`);
+    return task;
+  }
+  setComposerError(composer, '');
+  const status = composer.querySelector('[data-composer-status]');
+  let uploaded = 0;
+  for (const [index, file] of list.entries()) {
+    const type = String(file.type || '').toLowerCase();
+    if (type === 'image/heic' || type === 'image/heif' || /\.(heic|heif|avif)$/i.test(file.name)) {
+      setComposerError(composer, `${file.name}: HEIC/HEIF/AVIF пока не поддерживается. Сохраните как PNG, JPEG или WebP.`);
+      continue;
+    }
+    if (file.size > MAX_TASK_ATTACHMENT_BYTES) {
+      setComposerError(composer, `${file.name}: файл больше 10 МиБ.`);
+      continue;
+    }
+    if (status) status.textContent = `Загружаю ${index + 1}/${list.length}: ${file.name}…`;
+    try {
+      const dataBase64 = await fileToBase64(file);
+      const data = await api(`/api/projects/${project.id}/tasks/${task.id}/attachments`, { method: 'POST', body: {
+        fileName: file.name, mimeType: file.type || '', dataBase64, comment: '',
+      } });
+      task = replaceTaskInMemory(project.id, data.task);
+      updateComposerAttachments(project, task, composer);
+      uploaded += 1;
+    } catch (err) {
+      setComposerError(composer, `${file.name}: ${err.message}`);
+    }
+  }
+  if (status) {
+    status.className = 'composer-status';
+    status.textContent = uploaded ? `Загружено снимков: ${uploaded}. Нажмите «Сохранить черновик», чтобы сохранить подписи.` : '';
+  }
+  return task;
+}
+
+function bindTaskComposer(project, task, composer, { textareaId, onTaskUpdated } = {}) {
+  if (!composer) return;
+  let currentTask = task;
+  const textarea = textareaId ? document.getElementById(textareaId) : null;
+  const voiceButton = composer.querySelector('[data-voice-toggle]');
+  bindVoiceButton(voiceButton, textarea);
+  const fileInput = composer.querySelector('[data-att-file]');
+  const dropzone = composer.querySelector('[data-dropzone]');
+  const saveButton = composer.querySelector('[data-save-draft]');
+  const update = (updated) => {
+    currentTask = replaceTaskInMemory(project.id, updated);
+    onTaskUpdated?.(currentTask);
+    return currentTask;
+  };
+  const pasteRoot = composer.closest('.task-card, #agent-root') || composer;
+  pasteRoot.addEventListener('paste', (event) => {
+    const files = clipboardImageFiles(event);
+    if (!files.length) return;
+    if (!currentTask) return;
+    event.preventDefault();
+    uploadScreenshotFiles(project, currentTask, composer, files).then(update);
+  });
+  fileInput?.addEventListener('change', async () => {
+    const files = [...(fileInput.files || [])];
+    fileInput.value = '';
+    const updated = await uploadScreenshotFiles(project, currentTask, composer, files);
+    if (updated && updated !== currentTask) update(updated);
+  });
+  if (dropzone) {
+    for (const eventName of ['dragenter', 'dragover']) {
+      dropzone.addEventListener(eventName, (event) => { event.preventDefault(); dropzone.classList.add('is-over'); });
+    }
+    for (const eventName of ['dragleave', 'drop']) {
+      dropzone.addEventListener(eventName, (event) => {
+        event.preventDefault();
+        if (eventName === 'drop') {
+          const files = [...(event.dataTransfer?.files || [])].filter(isImageFile);
+          if (files.length) uploadScreenshotFiles(project, currentTask, composer, files).then(update);
+        }
+        dropzone.classList.remove('is-over');
+      });
+    }
+  }
+  saveButton?.addEventListener('click', async () => {
+    if (!textarea || !currentTask) return;
+    setComposerError(composer, '');
+    const status = composer.querySelector('[data-composer-status]');
+    try {
+      const data = await api(`/api/projects/${project.id}/tasks/${currentTask.id}`, { method: 'PATCH', body: { description: textarea.value } });
+      S.agent.drafts[currentTask.id] = textarea.value;
+      update(data.task);
+      if (status) {
+        status.className = 'composer-status is-ok';
+        status.textContent = `Черновик сохранён в ${new Date().toLocaleTimeString('ru-RU')}. AI не запускался.`;
+      }
+      toast('Черновик сохранён без запуска AI');
+    } catch (err) {
+      setComposerError(composer, err.message);
+      if (status) { status.className = 'composer-status is-error'; status.textContent = err.message; }
+    }
+  });
+  bindAttachmentCardActions(project, currentTask, composer, onTaskUpdated);
+}
+
+
 function repoLine(repo) {
   if (!repo) return '<span class="badge warn">Репозиторий не привязан</span>';
   return `<span class="badge ok">${esc(repo.branch || 'branch')}</span><span class="badge">${esc((repo.head_sha || '').slice(0, 10))}…</span>${repo.status === 'linked_dirty' ? '<span class="badge warn">есть незакоммиченные изменения</span>' : ''}`;
@@ -1738,7 +2116,8 @@ function renderTasks(project) {
       <div class="toolbar"><div><div class="kicker">Задачи проекта</div><h2 class="memory-title">Улучшения после запуска</h2><p class="hint">Опишите задачу обычным языком. План и изменение кода требуют отдельного утверждения.</p></div></div>
       <form id="task-create-form" class="form-stack">
         <label>Название<input class="input" name="title" placeholder="Например: поправить отступ в мобильном меню"></label>
-        <label>Описание<textarea class="textarea" name="description" required placeholder="Что нужно изменить и что должно остаться без изменений"></textarea></label>
+        <label>Описание<textarea class="textarea" name="description" id="task-create-description" required placeholder="Что нужно изменить и что должно остаться без изменений"></textarea></label>
+        ${taskComposerHtml(null, project, { textareaId: 'task-create-description', allowAttachments: false })}
         <div class="form-row"><label>Тип<select class="input" name="type"><option value="improvement">Доработка</option><option value="integration">Интеграция</option><option value="review">Проверка</option></select></label><label>Приоритет<select class="input" name="priority"><option value="normal">Обычный</option><option value="high">Высокий</option><option value="low">Низкий</option></select></label></div>
         <div class="form-actions"><span class="hint">Создание задачи не запускает AI.</span><button class="btn btn-accent" type="submit">Создать задачу</button></div>
       </form>
@@ -1752,6 +2131,18 @@ function renderTasks(project) {
     </aside>
   </div>`;
   renderShell(project, 'tasks', body);
+  bindTaskComposer(project, null, document.querySelector('#task-create-form [data-composer]'), { textareaId: 'task-create-description' });
+  (project.tasks || []).forEach((task) => {
+    const composer = document.querySelector(`[data-composer][data-task-id="${task.id}"]`);
+    bindTaskComposer(project, task, composer, {
+      textareaId: `task-edit-${task.id}`,
+      onTaskUpdated: (updated) => {
+        const card = document.querySelector(`.task-card[data-task-id="${task.id}"]`);
+        const description = card?.querySelector('.task-description');
+        if (description) description.textContent = updated.description;
+      },
+    });
+  });
   $('#task-create-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const form = e.target;
@@ -1810,9 +2201,16 @@ function renderTasks(project) {
 
 function taskHtml(t) {
   const run = (S.project?.agentRuns || []).find((r) => r.id === t.agent_run_id);
-  return `<article class="task-card">
-    <div class="task-card-head"><div><div class="chip-row">${taskBadge(t.status)}<span class="badge">${esc(t.type)}</span><span class="badge">${esc(t.priority)}</span></div><h3>${esc(t.title)}</h3></div><span class="hint">${fmtDate(t.created_at)}</span></div>
+  const project = S.project;
+  const attachmentCount = sortedTaskAttachments(t).length;
+  return `<article class="task-card" data-task-id="${esc(t.id)}">
+    <div class="task-card-head"><div><div class="chip-row">${taskBadge(t.status)}<span class="badge">${esc(t.type)}</span><span class="badge">${esc(t.priority)}</span>${attachmentCount ? `<span class="badge">📎 ${attachmentCount}</span>` : ''}</div><h3>${esc(t.title)}</h3></div><span class="hint">${fmtDate(t.created_at)}</span></div>
     <p class="task-description">${esc(t.description)}</p>
+    <details class="task-editor" ${t.status === 'NEW' ? 'open' : ''}>
+      <summary>Замечания, диктовка и скриншоты</summary>
+      <label class="task-edit-label">Описание задачи<textarea class="textarea" id="task-edit-${esc(t.id)}">${esc(t.description)}</textarea></label>
+      ${taskComposerHtml(t, project, { textareaId: `task-edit-${t.id}` })}
+    </details>
     ${t.plan_md ? `<details class="task-plan"><summary>План</summary><pre>${esc(t.plan_md)}</pre></details>` : ''}
     ${t.changed_files?.length ? `<div class="chip-row">${t.changed_files.map((f) => `<span class="badge">${esc(f.path || f)}</span>`).join('')}</div>` : ''}
     ${t.branch ? `<p class="hint">Ветка: <code>${esc(t.branch)}</code>${run?.commit_sha ? ` · commit ${esc(run.commit_sha.slice(0, 12))}` : ''}</p>` : ''}
@@ -1828,6 +2226,7 @@ function taskHtml(t) {
 
 /* ---------------- AI developer ---------------- */
 function renderAgent(project) {
+  stopActiveVoice();
   const body = `<div id="agent-root"><div class="panel panel-pad"><div class="spinner"></div><p class="hint">Проверяю локальные AI-исполнители и доступные модели…</p></div></div>`;
   renderShell(project, 'ai', body);
   loadAgentPage(project);
@@ -1848,7 +2247,7 @@ function runnerHtml(r) {
 }
 
 function agentModelOptions(models, selected) {
-  return models.map((m) => `<option value="${esc(m.id)}" ${m.id === selected ? 'selected' : ''}>${esc(m.label)} · ${esc(m.id)}</option>`).join('');
+  return models.map((m) => `<option value="${esc(m.id)}" ${m.id === selected ? 'selected' : ''}>${esc(m.label)} · ${esc(m.id)}${m.supports_vision ? ' · vision' : ' · без vision'}</option>`).join('');
 }
 
 function agentEffortOptions(model, selected) {
@@ -1883,9 +2282,12 @@ function agentHtml(project, data) {
   }
   const tasks = data.tasks || [];
   const selectedTask = tasks.find((t) => t.id === S.agent.selectedTaskId);
+  const draftDescription = selectedTask ? (S.agent.drafts?.[selectedTask.id] ?? selectedTask.description) : '';
+  const selectedTaskAttachments = selectedTask ? sortedTaskAttachments(selectedTask) : [];
+  const visionBlocked = selectedTaskAttachments.length > 0 && !selectedModel?.supports_vision;
   const run = (data.runs || [])[0];
   const repo = data.repo;
-  const canPlan = Boolean(hermes?.connected && repo?.repo_path && selectedModel && S.agent.selectedEffort);
+  const canPlan = Boolean(hermes?.connected && repo?.repo_path && selectedModel && S.agent.selectedEffort && !visionBlocked);
   return `<div class="agent-layout">
     <section class="panel panel-pad">
       <div class="toolbar"><div><div class="kicker">AI Agent Control</div><h2 class="memory-title">AI-разработчик</h2><p class="hint">Выбор исполнителя и модели берётся из локального окружения. Открытие страницы не вызывает модель.</p></div><div class="chip-row"><button class="btn btn-ghost btn-sm" id="agent-refresh">Обновить discovery</button></div></div>
@@ -1897,8 +2299,10 @@ function agentHtml(project, data) {
       </div>
       <p class="hint">${hermes?.connected ? `Фактический маршрут: Hermes CLI · provider <code>deepseek</code> · ${esc(hermes.version)}. Модели и effort получены из реального каталога DeepSeek.` : `<span class="runtime-error-inline">${esc(hermes?.error || 'Hermes недоступен')}</span>`}</p>
       <label>Задача<select class="input" id="agent-task-select"><option value="">— Новая задача —</option>${tasks.map((t) => `<option value="${esc(t.id)}" ${t.id === S.agent.selectedTaskId ? 'selected' : ''}>${esc(t.title)} · ${esc(t.status)}</option>`).join('')}</select></label>
-      <label>Описание задачи<textarea class="textarea" id="agent-task-text" placeholder="Опишите улучшение обычным языком">${esc(selectedTask?.description || '')}</textarea></label>
-      <p class="hint">Можно дописать замечания в описание выбранной задачи; изменения сохранятся при подготовке плана.</p>
+      <label>Описание задачи<textarea class="textarea" id="agent-task-text" placeholder="Опишите улучшение обычным языком">${esc(draftDescription)}</textarea></label>
+      ${taskComposerHtml(selectedTask, project, { textareaId: 'agent-task-text', allowAttachments: Boolean(selectedTask) })}
+      ${visionBlocked ? `<p class="runtime-error">Модель <code>${esc(selectedModel?.id || '')}</code> не поддерживает изображения. План со скриншотами заблокирован: выберите vision-модель <code>deepseek-flash</code> или удалите вложения. Studio не будет имитировать визуальный анализ.</p>` : (selectedTaskAttachments.length && selectedModel?.supports_vision ? `<p class="hint">Визуальный ввод: ${selectedTaskAttachments.length} изображени${selectedTaskAttachments.length === 1 ? 'е' : 'я'}; Hermes загрузит каждое через поддерживаемый инструмент <code>vision_analyze</code> до подготовки плана.</p>` : '')}
+      <p class="hint">Изменения описания сохраняются кнопкой «Сохранить черновик» без AI; «Подготовить план» — отдельное действие.</p>
       <div class="form-actions"><span class="hint">По умолчанию сначала план. Утверждение и изменение кода — отдельные действия.</span><button class="btn btn-accent" id="agent-plan-btn" ${canPlan ? '' : 'disabled'}>Подготовить план</button></div>
       ${!repo?.repo_path ? '<p class="runtime-error">Сначала привяжите Git-репозиторий во вкладке «Память».</p>' : ''}
       <div id="agent-job"></div>
@@ -1950,15 +2354,33 @@ function agentRunHtml(run, tasks, preview = null) {
 
 function bindAgentPage(project) {
   const hermes = S.agent.runners?.find((r) => r.id === 'hermes');
+  const selectedTask = (S.agent.tasks || []).find((t) => t.id === S.agent.selectedTaskId);
   const routeFresh = async () => {
     const fresh = await refreshProjectData(project);
     await loadAgentPage(fresh);
   };
+  const currentDescription = () => {
+    const value = $('#agent-task-text')?.value;
+    if (value !== undefined && S.agent.selectedTaskId) S.agent.drafts[S.agent.selectedTaskId] = value;
+    return value;
+  };
+  const composer = document.querySelector('#agent-root [data-composer]');
+  bindTaskComposer(project, selectedTask || null, composer, {
+    textareaId: 'agent-task-text',
+    onTaskUpdated: () => {
+      currentDescription();
+      renderAgent(project);
+    },
+  });
+  $('#agent-task-text')?.addEventListener('input', () => {
+    if (S.agent.selectedTaskId) S.agent.drafts[S.agent.selectedTaskId] = $('#agent-task-text').value;
+  });
   $('#agent-refresh')?.addEventListener('click', async () => {
     try { await api(`/api/projects/${project.id}/agent/discover`, { method: 'POST' }); toast('Discovery обновлён'); await loadAgentPage(project); }
     catch (err) { toast(err.message, true); }
   });
   const onModelChange = () => {
+    currentDescription();
     S.agent.selectedModel = $('#agent-model-select').value;
     const model = hermes?.models?.find((m) => m.id === S.agent.selectedModel);
     S.agent.selectedEffort = model?.efforts?.includes(model.default_effort) ? model.default_effort : (model?.efforts?.[0] || '');
@@ -1966,10 +2388,15 @@ function bindAgentPage(project) {
   };
   $('#agent-model-select')?.addEventListener('change', onModelChange);
   $('#agent-effort-select')?.addEventListener('change', () => { S.agent.selectedEffort = $('#agent-effort-select').value; });
-  $('#agent-task-select')?.addEventListener('change', () => { S.agent.selectedTaskId = $('#agent-task-select').value; renderAgent(project); });
+  $('#agent-task-select')?.addEventListener('change', () => {
+    currentDescription();
+    S.agent.selectedTaskId = $('#agent-task-select').value;
+    renderAgent(project);
+  });
   $('#agent-plan-btn')?.addEventListener('click', async () => {
     const taskId = $('#agent-task-select').value;
     const description = $('#agent-task-text').value.trim();
+    if (taskId) S.agent.drafts[taskId] = description;
     if (!taskId && !description) { toast('Опишите задачу или выберите существующую', true); return; }
     try {
       const data = await api(`/api/projects/${project.id}/agent/plan`, { method: 'POST', body: {

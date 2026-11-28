@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { execFileP } from './util.js';
+import { taskAttachments } from './attachments.js';
 
 const MEMORY_DIR = 'docs/project-memory';
 const MAX_FILE_BYTES = 128 * 1024;
@@ -149,6 +150,10 @@ export async function buildAgentContext({ project, repoPath, task = null }) {
   parts.push(`# PROJECT PERMISSIONS\nAllowed source repository: ${memory.repo.path}\nAllowed AI write scope: the isolated execution worktree of this project only\nSource integration: only by explicit owner action after acceptance; AI must not apply or merge into source\nOther repositories: ${permissions.allow_other_repos ? 'allowed by owner policy' : 'DENIED'}\nProduction: ${permissions.allow_production ? 'policy enabled by owner; still requires a separate deployment action' : 'DENIED'}\nDeploy: ${permissions.allow_deploy ? 'policy enabled by owner; still requires a separate deployment action' : 'DENIED'}\nOwner policy notes: ${permissions.notes || '—'}`);
   parts.push(`# GIT STATE\nRoot: ${memory.repo.path}\nBranch: ${memory.repo.branch}\nHEAD: ${memory.repo.head}\nDirty: ${memory.repo.dirty ? 'yes' : 'no'}\nRemote: ${memory.repo.remote || 'none'}`);
   if (task) parts.push(`# OWNER TASK\nTitle: ${task.title}\nDescription:\n${task.description}`);
+  const attachments = taskAttachments(task);
+  if (attachments.length) {
+    parts.push(`# TASK SCREENSHOTS\nК задаче прикреплено ${attachments.length} изображени${attachments.length === 1 ? 'е' : 'я'}. Пиксели передаются только для этих явных вложений; не анализируй их только по имени или подписи.\n${attachments.map((a, i) => `${i + 1}. id=${a.id}; name=${a.name}; type=${a.mime}; size=${a.size}; comment=${a.comment || 'без подписи'}`).join('\n')}`);
+  }
   const order = ['AGENTS.md', 'PROJECT.md', 'CURRENT_STATE.md', 'DECISIONS.md', 'KNOWN_ISSUES.md', 'HANDOFF.md', 'TEMPLATE-LOCK.md', 'CHANGELOG.md', 'RELEASES.md'];
   for (const name of order) {
     const file = memory.files[name];
