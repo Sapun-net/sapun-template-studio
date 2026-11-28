@@ -457,3 +457,75 @@ body.viewer-open { overflow: hidden; }
   .viewer-nav .btn span { display: none; }
   .segmented button { padding: 5px 6px; font-size: 10px; }
 }
+
+/* ---------- Project memory / tasks / AI developer ---------- */
+.memory-layout, .task-layout, .agent-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(260px, .75fr);
+  gap: 18px;
+  align-items: start;
+}
+.memory-title { margin: 8px 0 8px; font-size: clamp(1.25rem, 2vw, 1.75rem); letter-spacing: -.025em; }
+.file-list { font-family: var(--mono); font-size: .78rem; line-height: 1.9; color: var(--muted); overflow-wrap: anywhere; }
+.memory-file { border-top: 1px solid var(--line); margin-top: 14px; }
+.memory-file summary { cursor: pointer; padding: 12px 0; font-weight: 600; display: flex; justify-content: space-between; gap: 10px; }
+.memory-file-state { color: var(--muted); font-weight: 400; font-size: .75rem; white-space: nowrap; }
+.memory-file pre, .task-plan pre, .agent-log pre {
+  max-height: 360px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  background: var(--paper-deep); border: 1px solid var(--line); border-radius: 8px;
+  padding: 12px; font-family: var(--mono); font-size: .75rem; line-height: 1.6;
+}
+.memory-stat { display: flex; justify-content: space-between; align-items: baseline; border-top: 1px solid var(--line); padding: 10px 0; }
+.memory-stat strong { font-size: 1.35rem; }
+.memory-stat span { color: var(--muted); font-size: .78rem; }
+.task-list { display: grid; gap: 10px; }
+.task-card, .runner-card, .release-card, .agent-run {
+  border: 1px solid var(--line); border-radius: 10px; background: var(--panel);
+  padding: 14px; min-width: 0;
+}
+.task-card-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+.task-card-head h3 { margin: 7px 0 0; font-size: 1rem; }
+.task-description { color: var(--muted); font-size: .85rem; white-space: pre-wrap; overflow-wrap: anywhere; margin: 10px 0; }
+.chip-row .badge { white-space: nowrap; }
+.task-actions { margin-top: 12px; }
+.task-plan { margin-top: 10px; }
+.task-plan summary, .agent-log summary { cursor: pointer; font-size: .8rem; color: var(--muted); }
+.task-plan pre { margin-top: 8px; }
+.form-stack { display: grid; gap: 12px; margin-top: 14px; }
+.form-stack label { display: grid; gap: 6px; font-size: .8rem; color: var(--muted); }
+.form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.form-actions { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 6px; flex-wrap: wrap; }
+.runner-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 16px 0; }
+.runner-card { opacity: .72; }
+.runner-card.runner-ready { opacity: 1; border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.runner-card h3 { font-size: .92rem; }
+.runner-version { max-width: 55%; overflow-wrap: anywhere; text-align: right; }
+.agent-form-grid { display: grid; grid-template-columns: 1fr 1.2fr .8fr; gap: 10px; margin: 14px 0; }
+.agent-form-grid label { display: grid; gap: 6px; font-size: .78rem; color: var(--muted); }
+.agent-run { margin-top: 16px; }
+.agent-facts { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0; font-size: .72rem; color: var(--muted); }
+.agent-facts code { overflow-wrap: anywhere; }
+.agent-history { display: grid; gap: 8px; margin-top: 12px; }
+.history-row { display: flex; justify-content: space-between; gap: 8px; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+.history-row div { display: grid; gap: 2px; min-width: 0; }
+.history-row span, .history-row time { color: var(--muted); font-size: .7rem; overflow-wrap: anywhere; }
+.job-panel { border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin: 14px 0; background: var(--panel); }
+.job-head { display: flex; justify-content: space-between; gap: 10px; align-items: center; font-size: .85rem; }
+.job-log { max-height: 180px; overflow: auto; font-family: var(--mono); font-size: .72rem; margin-top: 8px; }
+.job-log div { padding: 3px 0; border-bottom: 1px dashed var(--line); overflow-wrap: anywhere; }
+.job-log .t { color: var(--muted); margin-right: 8px; }
+.preview-panel { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin-top: 12px; background: var(--paper-deep); }
+.preview-panel code { font-size: .72rem; overflow-wrap: anywhere; }
+#agent-diff-content { max-height: 420px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--paper-deep); border: 1px solid var(--line); border-radius: 8px; padding: 12px; font-size: .72rem; }
+.release-list { display: grid; gap: 10px; }
+.release-card h3 { margin: 8px 0; font-size: .95rem; }
+.runtime-error-inline { color: var(--danger, #ff6b6b); }
+.badge.err { border-color: color-mix(in srgb, #ff6b6b 60%, var(--line)); }
+@media (max-width: 1000px) {
+  .memory-layout, .task-layout, .agent-layout { grid-template-columns: 1fr; }
+  .runner-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 560px) {
+  .agent-form-grid, .form-row { grid-template-columns: 1fr; }
+  .task-card-head { flex-direction: column; }
+}

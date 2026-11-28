@@ -10,12 +10,14 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "test": "node --test tests/unit.test.js tests/runtime-static.test.js",
+    "test": "node --test tests/unit.test.js tests/runtime-static.test.js tests/agent-memory.test.js",
+    "test:agent": "node --test tests/agent-memory.test.js",
     "test:integration": "node --test tests/integration.test.js",
     "viewer:acceptance": "node tests/viewer-acceptance.mjs",
     "catalog:acceptance": "node tests/catalog-acceptance.mjs",
     "approval:acceptance": "node tests/selection-acceptance.mjs",
     "runtime:acceptance": "node tests/runtime-acceptance.mjs",
+    "agent:acceptance": "node tests/agent-acceptance.mjs",
     "runtime:static": "node --test tests/runtime-static.test.js",
     "e2e": "node tests/e2e-acceptance.mjs",
     "smoke": "node tests/e2e-acceptance.mjs"

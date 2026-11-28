@@ -10,6 +10,11 @@ const S = {
   detail: null,
   busy: false,
   filters: { license: 'all', demo: 'all', source: 'all' },
+  agent: { runners: [], models: [], runs: [], tasks: [], repo: null, selectedTaskId: '' },
+  agentJob: null,
+  memory: null,
+  tasks: [],
+  releases: [],
 };
 
 const STATUS_LABEL = {
@@ -319,7 +324,8 @@ function renderProjects() {
 function renderShell(project, view, body) {
   const tabs = [
     ['brief', 'Бриф'], ['templates', 'Шаблоны'], ['compare', 'Сравнение'], ['lock', 'Template Lock'],
-    ['build', 'Проект'], ['review', 'Fidelity Review'],
+    ['build', 'Проект'], ['tasks', 'Задачи'], ['memory', 'Память'], ['ai', 'AI-разработчик'],
+    ['releases', 'Релизы'], ['review', 'Fidelity Review'],
   ];
   setMain(`
     <header class="page-head">
@@ -1430,6 +1436,7 @@ async function restartRuntimeUi(project, build) {
 
 function renderBuild(project) {
   const build = project.builds?.[0];
+  const aiRun = (project.agentRuns || []).find((r) => r.worktree && ['REVIEW', 'COMPLETED'].includes(r.status));
   const body = build ? `
     <div class="build-grid">
       <div>
@@ -1438,6 +1445,7 @@ function renderBuild(project) {
           <div class="chip-row"><button class="btn btn-ghost btn-sm" id="review-btn">Проверить соответствие →</button></div>
         </div>
         <div id="runtime-panel"><div class="runtime-panel"><p class="hint">Проверяю локальный runtime…</p></div></div>
+        ${aiRun ? `<div class="panel panel-pad" style="margin-bottom:16px"><div class="chip-row"><span class="badge ok">AI-изменения готовы к проверке</span><span class="badge">${esc(aiRun.status)}</span></div><h3 style="margin:8px 0;font-size:1rem">${esc(aiRun.requested_model)} · ${esc(aiRun.requested_effort || 'effort —')}</h3><p class="hint">Source и его runtime не изменены. Preview ветки <code>${esc(aiRun.branch || '')}</code> запускается отдельно; merge/deploy не выполняются.</p><div class="chip-row" style="margin-top:10px"><button class="btn btn-accent btn-sm" id="build-ai-preview">Запустить preview AI-изменений</button><a class="btn btn-ghost btn-sm" href="#/p/${esc(project.id)}/ai">Открыть AI-разработчик →</a></div><div id="build-ai-preview-result"></div></div>` : ''}
         <div id="job-panel"></div>
         <div class="panel panel-pad" style="margin-bottom:16px">
           <div class="kicker muted">Рабочая папка</div>
@@ -1475,6 +1483,22 @@ function renderBuild(project) {
     URL.revokeObjectURL(a.href);
   });
   $('#review-btn')?.addEventListener('click', () => startReview(project, build.id));
+  $('#build-ai-preview')?.addEventListener('click', async () => {
+    const result = $('#build-ai-preview-result');
+    if (result) result.innerHTML = '<p class="hint">Запускаю preview ветки…</p>';
+    try {
+      const data = await api(`/api/projects/${project.id}/agent/preview`, { method: 'POST', body: { runId: aiRun.id } });
+      await pollJob(data.jobId, {
+        onDone: (job) => {
+          const url = job.result?.preview?.url;
+          if (result && url) result.innerHTML = `<p class="hint">Preview запущен отдельно от source.</p><a class="btn btn-accent btn-sm" href="${esc(url)}" target="_blank" rel="noreferrer">Открыть preview изменений ↗</a> <code>${esc(url)}</code>`;
+          else if (result) result.innerHTML = '<p class="runtime-error">Preview не вернул URL.</p>';
+        },
+      });
+    } catch (err) {
+      if (result) result.innerHTML = `<p class="runtime-error">${esc(err.message)}</p>`;
+    }
+  });
   loadRuntime(project, build);
 }
 
@@ -1558,6 +1582,460 @@ async function pollJob(jobId, { onLog, onDone } = {}) {
   }
 }
 
+/* ---------------- Project memory, tasks, AI developer ---------------- */
+const TASK_STATUS = {
+  NEW: ['Новая', 'warn'], PLANNED: ['План готов', 'accent'], APPROVED: ['План утверждён', 'accent'],
+  IN_PROGRESS: ['В работе', 'warn'], REVIEW: ['На проверке', 'ok'], COMPLETED: ['Выполнена', 'ok'],
+  RELEASED: ['Выпущена', 'ok'], CLOSED: ['Закрыта', ''],
+};
+
+function taskBadge(status) {
+  const [label, kind] = TASK_STATUS[status] || [status || '—', ''];
+  return `<span class="badge ${kind}">${esc(label)}</span>`;
+}
+
+function repoLine(repo) {
+  if (!repo) return '<span class="badge warn">Репозиторий не привязан</span>';
+  return `<span class="badge ok">${esc(repo.branch || 'branch')}</span><span class="badge">${esc((repo.head_sha || '').slice(0, 10))}…</span>${repo.status === 'linked_dirty' ? '<span class="badge warn">есть незакоммиченные изменения</span>' : ''}`;
+}
+
+async function refreshProjectData(project) {
+  const { project: fresh } = await api(`/api/projects/${project.id}`);
+  S.project = fresh;
+  S.projects = S.projects.map((p) => p.id === fresh.id ? { ...p, status: fresh.status, candidate_count: fresh.candidates.length } : p);
+  renderNav();
+  return fresh;
+}
+
+/* ---------------- Memory ---------------- */
+function renderMemory(project) {
+  const body = `<div id="memory-content"><div class="panel panel-pad"><div class="spinner"></div><p class="hint">Читаю Git-память проекта…</p></div></div>`;
+  renderShell(project, 'memory', body);
+  loadMemoryPage(project);
+}
+
+async function loadMemoryPage(project) {
+  const root = $('#memory-content');
+  if (!root) return;
+  try {
+    const data = await api(`/api/projects/${esc(project.id)}/memory`);
+    S.memory = data.memory;
+    root.innerHTML = memoryHtml(project, data);
+    bindMemoryPage(project);
+  } catch (err) {
+    root.innerHTML = `<div class="panel panel-pad"><p class="runtime-error">${esc(err.message)}</p><button class="btn btn-ghost btn-sm" id="memory-retry">Повторить</button></div>`;
+    $('#memory-retry')?.addEventListener('click', () => loadMemoryPage(project));
+  }
+}
+
+function memoryHtml(project, data) {
+  const repo = data.repo;
+  if (!repo?.repo_path) {
+    return `<div class="memory-layout">
+      <section class="panel panel-pad">
+        <div class="kicker">Паспорт сайта</div>
+        <h2 class="memory-title">Привяжите source repository</h2>
+        <p class="hint">Память проекта хранится в Git-репозитории сайта: решения владельца, текущее состояние, changelog, релизы, известные проблемы и handoff. SQLite остаётся индексом для интерфейса и истории запусков.</p>
+        <form id="bind-repo-form" class="form-stack">
+          <label>Абсолютный путь к корню Git-репозитория<input class="input" name="repoPath" placeholder="/Users/oleg/Developer/my-site" required></label>
+          <p class="hint">Для теста используйте отдельный репозиторий. Кнопка не меняет KTM и не делает push/merge/deploy.</p>
+          <button class="btn btn-accent" type="submit">Привязать репозиторий</button>
+        </form>
+      </section>
+      <aside class="panel panel-pad">
+        <div class="kicker muted">Что будет создано</div>
+        <div class="file-list">AGENTS.md<br>docs/project-memory/PROJECT.md<br>…/CURRENT_STATE.md<br>…/DECISIONS.md<br>…/CHANGELOG.md<br>…/RELEASES.md<br>…/KNOWN_ISSUES.md<br>…/HANDOFF.md</div>
+        <p class="hint" style="margin-top:12px">Существующие файлы не перезаписываются. Инициализация памяти — отдельное действие.</p>
+      </aside>
+    </div>`;
+  }
+  const memory = data.memory;
+  if (!memory || memory.error) {
+    return `<div class="panel panel-pad"><p class="runtime-error">${esc(memory?.error || 'Не удалось прочитать память проекта')}</p><button class="btn btn-ghost" id="memory-refresh">Проверить снова</button></div>`;
+  }
+  const files = memory.files || {};
+  const fileBlocks = ['PROJECT.md', 'CURRENT_STATE.md', 'DECISIONS.md', 'CHANGELOG.md', 'RELEASES.md', 'KNOWN_ISSUES.md', 'HANDOFF.md', 'AGENTS.md', 'TEMPLATE-LOCK.md']
+    .map((name) => {
+      const f = files[name];
+      if (!f) return '';
+      return `<details class="memory-file" ${name === 'PROJECT.md' ? 'open' : ''}><summary>${esc(name)}${f.exists ? '' : ' · отсутствует'}<span class="memory-file-state">${f.exists ? (f.content ? `${f.content.length} симв.` : 'пусто') : 'не создан'}</span></summary><pre>${esc(f.content || 'Файл отсутствует. Нажмите «Создать память проекта».')}</pre></details>`;
+    }).join('');
+  return `<div class="memory-layout">
+    <section class="panel panel-pad">
+      <div class="toolbar"><div><div class="kicker">Паспорт сайта</div><h2 class="memory-title">${esc(project.name)}</h2><div class="chip-row">${repoLine(repo)}</div></div><div class="chip-row"><button class="btn btn-ghost btn-sm" id="memory-refresh">Обновить HEAD</button><button class="btn btn-accent btn-sm" id="memory-init">${repo.memory_initialized_at ? 'Проверить память' : 'Создать память проекта'}</button></div></div>
+      <p class="hint" style="margin-top:12px">${esc(repo.repo_path)}${repo.remote_url ? ` · ${esc(repo.remote_url)}` : ''}</p>
+      <p class="hint">Git HEAD: <code>${esc(repo.head_sha || '—')}</code> · memory hash: <code>${esc((memory.sha256 || '').slice(0, 12))}…</code> · ${memory.initialized ? 'память найдена' : 'память ещё не создана'}</p>
+      ${project.lock ? '<p class="hint">Template Lock привязан к текущему проекту; это защищённый визуальный контракт.</p>' : ''}
+      ${fileBlocks}
+    </section>
+    <aside class="panel panel-pad">
+      <div class="kicker muted">Как это работает</div>
+      <p class="hint">Перед планированием AI получает HEAD, состояние worktree, Template Lock и файлы памяти. После выполнения задача оставляет подтверждённый changelog и handoff в Git.</p>
+      <div class="memory-stat"><strong>${project.tasks?.length || 0}</strong><span>задач</span></div>
+      <div class="memory-stat"><strong>${project.agentRuns?.length || 0}</strong><span>AI-запусков</span></div>
+      <div class="memory-stat"><strong>${project.releases?.length || 0}</strong><span>релизов</span></div>
+      <div class="chip-row" style="margin-top:12px"><a class="btn btn-ghost btn-sm" href="#/p/${esc(project.id)}/tasks">Задачи →</a><a class="btn btn-ghost btn-sm" href="#/p/${esc(project.id)}/ai">AI-разработчик →</a></div>
+    </aside>
+  </div>`;
+}
+
+function bindMemoryPage(project) {
+  $('#bind-repo-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const repoPath = e.target.repoPath.value.trim();
+    try {
+      await api(`/api/projects/${project.id}/repo`, { method: 'POST', body: { repoPath } });
+      toast('Репозиторий привязан');
+      await refreshProjectData(project);
+      loadMemoryPage(project);
+    } catch (err) { toast(err.message, true); }
+  });
+  $('#memory-refresh')?.addEventListener('click', async () => {
+    try {
+      const { project: fresh } = await api(`/api/projects/${project.id}`);
+      S.project = fresh;
+      loadMemoryPage(project);
+    } catch (err) { toast(err.message, true); }
+  });
+  $('#memory-init')?.addEventListener('click', async () => {
+    try {
+      const data = await api(`/api/projects/${project.id}/memory/init`, { method: 'POST' });
+      toast('Память проекта создана и зафиксирована в Git');
+      S.memory = data.memory;
+      loadMemoryPage(project);
+    } catch (err) { toast(err.message, true); }
+  });
+}
+
+/* ---------------- Tasks ---------------- */
+function renderTasks(project) {
+  const tasks = project.tasks || [];
+  const body = `<div class="task-layout">
+    <section class="panel panel-pad">
+      <div class="toolbar"><div><div class="kicker">Задачи проекта</div><h2 class="memory-title">Улучшения после запуска</h2><p class="hint">Опишите задачу обычным языком. План и изменение кода требуют отдельного утверждения.</p></div></div>
+      <form id="task-create-form" class="form-stack">
+        <label>Название<input class="input" name="title" placeholder="Например: поправить отступ в мобильном меню"></label>
+        <label>Описание<textarea class="textarea" name="description" required placeholder="Что нужно изменить и что должно остаться без изменений"></textarea></label>
+        <div class="form-row"><label>Тип<select class="input" name="type"><option value="improvement">Доработка</option><option value="integration">Интеграция</option><option value="review">Проверка</option></select></label><label>Приоритет<select class="input" name="priority"><option value="normal">Обычный</option><option value="high">Высокий</option><option value="low">Низкий</option></select></label></div>
+        <div class="form-actions"><span class="hint">Создание задачи не запускает AI.</span><button class="btn btn-accent" type="submit">Создать задачу</button></div>
+      </form>
+      <div class="task-list" style="margin-top:22px">${tasks.length ? tasks.map(taskHtml).join('') : '<div class="empty-state compact"><h3>Задач пока нет</h3><p>Создайте первую задачу улучшения.</p></div>'}</div>
+    </section>
+    <aside class="panel panel-pad">
+      <div class="kicker muted">Поток</div>
+      <p class="hint">NEW → PLANNED → APPROVED → IN_PROGRESS → REVIEW → COMPLETED. RELEASED фиксируется только после подтверждённой публикации.</p>
+      <p class="hint">После плана владелец утверждает его на вкладке «AI-разработчик». Изменения выполняются в отдельной Git-ветке.</p>
+      <a class="btn btn-ghost btn-block" href="#/p/${esc(project.id)}/ai">Открыть AI-разработчик →</a>
+    </aside>
+  </div>`;
+  renderShell(project, 'tasks', body);
+  $('#task-create-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const form = e.target;
+    try {
+      await api(`/api/projects/${project.id}/tasks`, { method: 'POST', body: {
+        title: form.title.value.trim(), description: form.description.value.trim(),
+        type: form.type.value, priority: form.priority.value,
+      } });
+      toast('Задача создана');
+      const fresh = await refreshProjectData(project);
+      renderTasks(fresh);
+    } catch (err) { toast(err.message, true); }
+  });
+  document.querySelectorAll('[data-task-approve]').forEach((b) => b.addEventListener('click', async () => {
+    try {
+      await api(`/api/projects/${project.id}/tasks/${b.dataset.taskApprove}`, { method: 'PATCH', body: { status: 'APPROVED' } });
+      toast('План утверждён');
+      const fresh = await refreshProjectData(project);
+      renderTasks(fresh);
+    } catch (err) { toast(err.message, true); }
+  }));
+  document.querySelectorAll('[data-task-accept]').forEach((b) => b.addEventListener('click', async () => {
+    try {
+      await api(`/api/projects/${project.id}/tasks/${b.dataset.taskAccept}`, { method: 'PATCH', body: { status: 'COMPLETED' } });
+      toast('Результат принят');
+      const fresh = await refreshProjectData(project);
+      renderTasks(fresh);
+    } catch (err) { toast(err.message, true); }
+  }));
+  document.querySelectorAll('[data-task-revise]').forEach((b) => b.addEventListener('click', async () => {
+    const task = (project.tasks || []).find((t) => t.id === b.dataset.taskRevise);
+    const note = window.prompt('Что вернуть на доработку?');
+    if (note === null) return;
+    try {
+      await api(`/api/projects/${project.id}/tasks/${b.dataset.taskRevise}`, { method: 'PATCH', body: {
+        status: 'APPROVED', ...(note.trim() && task ? { description: `${task.description}\n\nВозврат на доработку: ${note.trim()}` } : {}),
+      } });
+      toast('Задача возвращена на доработку');
+      const fresh = await refreshProjectData(project);
+      renderTasks(fresh);
+    } catch (err) { toast(err.message, true); }
+  }));
+  document.querySelectorAll('[data-task-ai]').forEach((b) => b.addEventListener('click', () => {
+    location.hash = `#/p/${project.id}/ai?task=${encodeURIComponent(b.dataset.taskAi)}`;
+  }));
+}
+
+function taskHtml(t) {
+  const run = (S.project?.agentRuns || []).find((r) => r.id === t.agent_run_id);
+  return `<article class="task-card">
+    <div class="task-card-head"><div><div class="chip-row">${taskBadge(t.status)}<span class="badge">${esc(t.type)}</span><span class="badge">${esc(t.priority)}</span></div><h3>${esc(t.title)}</h3></div><span class="hint">${fmtDate(t.created_at)}</span></div>
+    <p class="task-description">${esc(t.description)}</p>
+    ${t.plan_md ? `<details class="task-plan"><summary>План</summary><pre>${esc(t.plan_md)}</pre></details>` : ''}
+    ${t.changed_files?.length ? `<div class="chip-row">${t.changed_files.map((f) => `<span class="badge">${esc(f.path || f)}</span>`).join('')}</div>` : ''}
+    ${t.branch ? `<p class="hint">Ветка: <code>${esc(t.branch)}</code>${run?.commit_sha ? ` · commit ${esc(run.commit_sha.slice(0, 12))}` : ''}</p>` : ''}
+    <div class="chip-row task-actions">
+      <button class="btn btn-ghost btn-sm" data-task-ai="${esc(t.id)}">Открыть в AI →</button>
+      ${t.status === 'PLANNED' ? `<button class="btn btn-accent btn-sm" data-task-approve="${esc(t.id)}">Утвердить план</button>` : ''}
+      ${t.status === 'REVIEW' ? `<button class="btn btn-ghost btn-sm" data-task-revise="${esc(t.id)}">Вернуть на доработку</button><button class="btn btn-accent btn-sm" data-task-accept="${esc(t.id)}">Принять результат</button>` : ''}
+    </div>
+  </article>`;
+}
+
+/* ---------------- AI developer ---------------- */
+function renderAgent(project) {
+  const body = `<div id="agent-root"><div class="panel panel-pad"><div class="spinner"></div><p class="hint">Проверяю локальные AI-исполнители и доступные модели…</p></div></div>`;
+  renderShell(project, 'ai', body);
+  loadAgentPage(project);
+}
+
+function shortRunnerVersion(version) {
+  const parts = String(version || '').split(' · ');
+  return parts.slice(0, 2).join(' · ').slice(0, 64);
+}
+function runnerHtml(r) {
+  const connected = r.connected;
+  const usable = connected && r.adapter_ready !== false;
+  return `<article class="runner-card ${usable ? 'runner-ready' : ''}">
+    <div class="task-card-head"><div><div class="chip-row"><span class="badge ${usable ? 'ok' : 'err'}">${usable ? 'Подключён' : 'Не подключён'}</span>${r.adapter_ready === false ? '<span class="badge warn">адаптер не реализован</span>' : ''}</div><h3>${esc(r.label)}</h3></div><span class="hint runner-version" title="${esc(r.version || '')}">${esc(shortRunnerVersion(r.version) || '—')}</span></div>
+    <p class="hint">${esc(r.auth || r.error || '')}</p>
+    ${r.models?.length ? `<p class="hint">${r.models.length} модел${r.models.length === 1 ? 'ь' : 'и'} из реального каталога ${esc(r.provider)}</p>` : ''}
+  </article>`;
+}
+
+function agentModelOptions(models, selected) {
+  return models.map((m) => `<option value="${esc(m.id)}" ${m.id === selected ? 'selected' : ''}>${esc(m.label)} · ${esc(m.id)}</option>`).join('');
+}
+
+function agentEffortOptions(model, selected) {
+  const efforts = model?.efforts || [];
+  if (!efforts.length) return '<option value="">Не поддерживается</option>';
+  return efforts.map((e) => `<option value="${esc(e)}" ${e === selected ? 'selected' : ''}>${esc(e)}</option>`).join('');
+}
+
+async function loadAgentPage(project) {
+  const root = $('#agent-root');
+  if (!root) return;
+  try {
+    const data = await api(`/api/projects/${project.id}/agent`);
+    S.agent = { ...S.agent, ...data, selectedModel: S.agent.selectedModel || data.runners?.find((r) => r.id === 'hermes')?.models?.[0]?.id || '', selectedEffort: S.agent.selectedEffort || '' };
+    const query = new URLSearchParams(location.hash.split('?')[1] || '');
+    S.agent.selectedTaskId = query.get('task') || S.agent.selectedTaskId || '';
+    root.innerHTML = agentHtml(project, data);
+    bindAgentPage(project);
+  } catch (err) {
+    root.innerHTML = `<div class="panel panel-pad"><p class="runtime-error">${esc(err.message)}</p><button class="btn btn-ghost" id="agent-retry">Повторить</button></div>`;
+    $('#agent-retry')?.addEventListener('click', () => loadAgentPage(project));
+  }
+}
+
+function agentHtml(project, data) {
+  const runners = data.runners || [];
+  const hermes = runners.find((r) => r.id === 'hermes');
+  const selectedModel = hermes?.models?.find((m) => m.id === S.agent.selectedModel) || hermes?.models?.[0];
+  if (!S.agent.selectedModel && selectedModel) S.agent.selectedModel = selectedModel.id;
+  if (selectedModel && !selectedModel.efforts?.includes(S.agent.selectedEffort)) {
+    S.agent.selectedEffort = selectedModel.efforts?.includes(selectedModel.default_effort) ? selectedModel.default_effort : (selectedModel.efforts?.[0] || '');
+  }
+  const tasks = data.tasks || [];
+  const selectedTask = tasks.find((t) => t.id === S.agent.selectedTaskId);
+  const run = (data.runs || [])[0];
+  const repo = data.repo;
+  const canPlan = Boolean(hermes?.connected && repo?.repo_path && selectedModel && S.agent.selectedEffort);
+  return `<div class="agent-layout">
+    <section class="panel panel-pad">
+      <div class="toolbar"><div><div class="kicker">AI Agent Control</div><h2 class="memory-title">AI-разработчик</h2><p class="hint">Выбор исполнителя и модели берётся из локального окружения. Открытие страницы не вызывает модель.</p></div><div class="chip-row"><button class="btn btn-ghost btn-sm" id="agent-refresh">Обновить discovery</button></div></div>
+      <div class="runner-grid">${runners.map(runnerHtml).join('')}</div>
+      <div class="agent-form-grid">
+        <label>Исполнитель<select class="input" id="agent-runner-select"><option value="hermes" ${hermes?.connected ? '' : 'disabled'}>Hermes + DeepSeek${hermes?.connected ? '' : ' · не подключён'}</option><option disabled>Codex CLI · используйте адаптер позже</option><option disabled>Claude Code · используйте адаптер позже</option></select></label>
+        <label>Модель<select class="input" id="agent-model-select" ${!hermes?.models?.length ? 'disabled' : ''}>${hermes?.models?.length ? agentModelOptions(hermes.models, S.agent.selectedModel) : '<option>Нет доступных моделей</option>'}</select></label>
+        <label>Усилие<select class="input" id="agent-effort-select" ${!selectedModel?.efforts?.length ? 'disabled' : ''}>${agentEffortOptions(selectedModel, S.agent.selectedEffort)}</select></label>
+      </div>
+      <p class="hint">${hermes?.connected ? `Фактический маршрут: Hermes CLI · provider <code>deepseek</code> · ${esc(hermes.version)}. Модели и effort получены из реального каталога DeepSeek.` : `<span class="runtime-error-inline">${esc(hermes?.error || 'Hermes недоступен')}</span>`}</p>
+      <label>Задача<select class="input" id="agent-task-select"><option value="">— Новая задача —</option>${tasks.map((t) => `<option value="${esc(t.id)}" ${t.id === S.agent.selectedTaskId ? 'selected' : ''}>${esc(t.title)} · ${esc(t.status)}</option>`).join('')}</select></label>
+      <label>Описание задачи<textarea class="textarea" id="agent-task-text" placeholder="Опишите улучшение обычным языком">${esc(selectedTask?.description || '')}</textarea></label>
+      <div class="form-actions"><span class="hint">По умолчанию сначала план. Утверждение и изменение кода — отдельные действия.</span><button class="btn btn-accent" id="agent-plan-btn" ${canPlan ? '' : 'disabled'}>Подготовить план</button></div>
+      ${!repo?.repo_path ? '<p class="runtime-error">Сначала привяжите Git-репозиторий во вкладке «Память».</p>' : ''}
+      <div id="agent-job"></div>
+      ${run ? agentRunHtml(run, tasks, data.previews?.[run.id]) : '<div class="empty-state compact"><h3>Запусков пока нет</h3><p>Подготовьте план — это первый и единственный AI-вызов до утверждения.</p></div>'}
+    </section>
+    <aside class="panel panel-pad">
+      <div class="kicker muted">История запусков</div>
+      <div class="agent-history">${(data.runs || []).length ? data.runs.map((r) => `<div class="history-row"><div><strong>${esc(r.status)}</strong><span>${esc(r.phase)} · ${esc(r.requested_model)} · ${esc(r.requested_effort || 'effort —')}</span></div><time>${fmtDate(r.created_at)}</time></div>`).join('') : '<p class="hint">Пока нет.</p>'}</div>
+      <p class="hint" style="margin-top:14px">Токены и стоимость показываются только когда Hermes возвращает usage. Для DeepSeek effort фиксируется как переданный, но не подтверждённый провайдером.</p>
+    </aside>
+  </div>`;
+}
+
+function agentRunHtml(run, tasks, preview = null) {
+  const task = tasks.find((t) => t.id === run.task_id);
+  const approvedPlan = task?.plan_md || (run.status === 'PLANNED' || run.status === 'APPROVED' ? run.result_md : '');
+  const executionReport = ['REVIEW', 'COMPLETED'].includes(run.status) ? run.result_md : '';
+  const canApprove = run.status === 'PLANNED' && task?.status === 'PLANNED';
+  const canExecute = ['PLANNED', 'APPROVED'].includes(run.status) && task?.status === 'APPROVED';
+  const canReview = run.status === 'REVIEW' && task?.status === 'REVIEW';
+  const usage = run.usage || {};
+  return `<div class="agent-run">
+    <div class="toolbar"><div><div class="chip-row"><span class="badge ${run.status === 'ERROR' ? 'err' : run.status === 'REVIEW' ? 'ok' : 'accent'}">${esc(run.status)}</span>${run.phase && run.phase.toLowerCase() !== run.status.toLowerCase() ? `<span class="badge">${esc(run.phase)}</span>` : ''}<span class="badge">${esc(run.runner)}</span>${run.commit_sha ? `<span class="badge">${esc(run.commit_sha.slice(0, 12))}</span>` : ''}</div><h3>${esc(task?.title || 'AI run')}</h3></div><span class="hint">${fmtDate(run.created_at)}</span></div>
+    <div class="agent-facts"><span>requested: <code>${esc(run.requested_model)}</code> / <code>${esc(run.requested_effort || '—')}</code></span><span>effective: <code>${esc(run.effective_model || 'не подтверждено')}</code></span><span>effort: <code>передано, не подтверждено</code></span></div>
+    ${run.error ? `<p class="runtime-error">${esc(run.error)}</p>` : ''}
+    ${approvedPlan ? `<details class="task-plan" ${executionReport ? '' : 'open'}><summary>Утверждённый план</summary><pre>${esc(approvedPlan)}</pre></details>` : ''}
+    ${executionReport ? `<details class="task-plan" open><summary>Отчёт выполнения</summary><pre>${esc(executionReport)}</pre></details>` : ''}
+    ${run.changed_files?.length ? `<div class="chip-row">${run.changed_files.map((f) => `<span class="badge">${esc(f.path || f)}</span>`).join('')}</div>` : ''}
+    ${run.commit_sha ? `<div class="chip-row" style="margin-top:10px"><button class="btn btn-ghost btn-sm" id="agent-diff">Показать Git diff</button></div><pre id="agent-diff-content" hidden></pre>` : ''}
+    ${run.worktree ? `<p class="hint">Worktree: <code>${esc(run.worktree)}</code></p>` : ''}
+    ${usage.total ? `<p class="hint">Usage: ${esc(String(usage.total))} tokens · input ${esc(String(usage.input || 0))} · output ${esc(String(usage.output || 0))}</p>` : ''}
+    ${preview ? `<div class="preview-panel"><span class="badge ok">preview запущен</span><a class="btn btn-accent btn-sm" id="agent-preview-open" href="${esc(preview.url)}" target="_blank" rel="noreferrer">Открыть preview изменений ↗</a><code>${esc(preview.url)}</code><button class="btn btn-ghost btn-sm" id="agent-preview-stop">Остановить preview</button></div>` : (['REVIEW', 'COMPLETED'].includes(run.status) ? `<div class="preview-panel"><span class="hint">Изменения находятся в отдельной ветке. Откройте их в локальном preview, не затрагивая source.</span><button class="btn btn-ghost btn-sm" id="agent-preview">Запустить preview изменений</button></div>` : '')}
+    <div class="chip-row task-actions">
+      ${canApprove ? `<button class="btn btn-accent btn-sm" id="agent-approve">Утвердить план</button>` : ''}
+      ${canExecute ? `<button class="btn btn-accent btn-sm" id="agent-execute">Запустить разработку</button>` : ''}
+      ${['PLANNING', 'EXECUTING'].includes(run.status) ? '<button class="btn btn-ghost btn-sm" id="agent-stop">Остановить</button>' : ''}
+      ${canReview ? '<button class="btn btn-ghost btn-sm" id="agent-revise">Вернуть на доработку</button><button class="btn btn-accent btn-sm" id="agent-accept">Принять результат</button>' : ''}
+    </div>
+    <details class="agent-log"><summary>Журнал · ${run.log?.length || 0}</summary><pre>${(run.log || []).slice(-80).map((l) => `${esc(l.at || '')} ${esc(l.message || '')}`).join('\n')}</pre></details>
+  </div>`;
+}
+
+function bindAgentPage(project) {
+  const hermes = S.agent.runners?.find((r) => r.id === 'hermes');
+  const routeFresh = async () => {
+    const fresh = await refreshProjectData(project);
+    await loadAgentPage(fresh);
+  };
+  $('#agent-refresh')?.addEventListener('click', async () => {
+    try { await api(`/api/projects/${project.id}/agent/discover`, { method: 'POST' }); toast('Discovery обновлён'); await loadAgentPage(project); }
+    catch (err) { toast(err.message, true); }
+  });
+  const onModelChange = () => {
+    S.agent.selectedModel = $('#agent-model-select').value;
+    const model = hermes?.models?.find((m) => m.id === S.agent.selectedModel);
+    S.agent.selectedEffort = model?.efforts?.includes(model.default_effort) ? model.default_effort : (model?.efforts?.[0] || '');
+    renderAgent(project);
+  };
+  $('#agent-model-select')?.addEventListener('change', onModelChange);
+  $('#agent-effort-select')?.addEventListener('change', () => { S.agent.selectedEffort = $('#agent-effort-select').value; });
+  $('#agent-task-select')?.addEventListener('change', () => { S.agent.selectedTaskId = $('#agent-task-select').value; renderAgent(project); });
+  $('#agent-plan-btn')?.addEventListener('click', async () => {
+    const taskId = $('#agent-task-select').value;
+    const description = $('#agent-task-text').value.trim();
+    if (!taskId && !description) { toast('Опишите задачу или выберите существующую', true); return; }
+    try {
+      const data = await api(`/api/projects/${project.id}/agent/plan`, { method: 'POST', body: {
+        taskId: taskId || undefined, description, model: S.agent.selectedModel, effort: S.agent.selectedEffort,
+      } });
+      showAgentJob();
+      await pollJob(data.jobId, { onLog: showAgentJobLog, onDone: async () => { toast('План готов'); await routeFresh(); } });
+    } catch (err) { toast(err.message, true); await loadAgentPage(project); }
+  });
+  $('#agent-approve')?.addEventListener('click', async () => {
+    const run = (S.agent.runs || [])[0];
+    try { await api(`/api/projects/${project.id}/tasks/${run.task_id}`, { method: 'PATCH', body: { status: 'APPROVED' } }); toast('План утверждён'); await routeFresh(); }
+    catch (err) { toast(err.message, true); }
+  });
+  $('#agent-execute')?.addEventListener('click', async () => {
+    const run = (S.agent.runs || [])[0];
+    try {
+      const data = await api(`/api/projects/${project.id}/agent/execute`, { method: 'POST', body: { runId: run.id } });
+      showAgentJob(); await pollJob(data.jobId, { onLog: showAgentJobLog, onDone: async () => { toast('Изменения готовы к проверке'); await routeFresh(); } });
+    } catch (err) { toast(err.message, true); await loadAgentPage(project); }
+  });
+  $('#agent-stop')?.addEventListener('click', async () => {
+    const run = (S.agent.runs || [])[0];
+    try { await api(`/api/projects/${project.id}/agent/stop`, { method: 'POST', body: { runId: run.id } }); toast('Остановлено'); await routeFresh(); }
+    catch (err) { toast(err.message, true); }
+  });
+  $('#agent-preview')?.addEventListener('click', async () => {
+    const run = (S.agent.runs || [])[0];
+    try {
+      const data = await api(`/api/projects/${project.id}/agent/preview`, { method: 'POST', body: { runId: run.id } });
+      showAgentJob();
+      await pollJob(data.jobId, { onLog: showAgentJobLog, onDone: async () => { toast('Preview AI-изменений запущен'); await routeFresh(); } });
+    } catch (err) { toast(err.message, true); await loadAgentPage(project); }
+  });
+  $('#agent-preview-stop')?.addEventListener('click', async () => {
+    const run = (S.agent.runs || [])[0];
+    try { await api(`/api/projects/${project.id}/agent/preview/stop`, { method: 'POST', body: { runId: run.id } }); toast('Preview остановлен'); await routeFresh(); }
+    catch (err) { toast(err.message, true); }
+  });
+  $('#agent-diff')?.addEventListener('click', async () => {
+    const run = (S.agent.runs || [])[0];
+    const out = $('#agent-diff-content');
+    if (!out) return;
+    try {
+      const data = await api(`/api/projects/${project.id}/agent/runs/${run.id}/diff`);
+      out.textContent = data.diff || 'Diff пуст';
+      out.hidden = false;
+    } catch (err) { toast(err.message, true); }
+  });
+  $('#agent-accept')?.addEventListener('click', async () => {
+    const run = (S.agent.runs || [])[0];
+    try { await api(`/api/projects/${project.id}/tasks/${run.task_id}`, { method: 'PATCH', body: { status: 'COMPLETED' } }); toast('Результат принят'); await routeFresh(); }
+    catch (err) { toast(err.message, true); }
+  });
+  $('#agent-revise')?.addEventListener('click', async () => {
+    const run = (S.agent.runs || [])[0];
+    const task = (S.agent.tasks || []).find((t) => t.id === run.task_id);
+    const note = window.prompt('Что вернуть на доработку? Комментарий останется в задаче.');
+    if (note === null) return;
+    try {
+      const body = { status: 'APPROVED' };
+      if (note.trim() && task?.description) body.description = `${task.description}\n\nВозврат на доработку: ${note.trim()}`;
+      await api(`/api/projects/${project.id}/tasks/${run.task_id}`, { method: 'PATCH', body });
+      toast('Задача возвращена на доработку');
+      await routeFresh();
+    } catch (err) { toast(err.message, true); }
+  });
+}
+
+function showAgentJob() {
+  const root = $('#agent-job');
+  if (root) root.innerHTML = '<div class="job-panel"><div class="job-head"><strong>AI выполняет запрос…</strong><span class="badge">running</span></div><div class="job-log" id="agent-job-log"></div><div class="progress-bar"><i></i></div></div>';
+}
+function showAgentJobLog(job) {
+  const log = $('#agent-job-log');
+  if (!log) return;
+  log.innerHTML = (job.log || []).slice(-25).map((l) => `<div><span class="t">${new Date(l.at).toLocaleTimeString('ru-RU')}</span>${esc(l.message)}</div>`).join('');
+}
+
+/* ---------------- Releases ---------------- */
+function renderReleases(project) {
+  const releases = project.releases || [];
+  const body = `<div class="task-layout">
+    <section class="panel panel-pad">
+      <div class="kicker">Релизы</div><h2 class="memory-title">История версий</h2>
+      <p class="hint">Запись RELEASED возможна только с подтверждёнными SHA и URL. Кнопка публикации сама по себе не является релизом; автоматического deploy нет.</p>
+      <div class="release-list" style="margin-top:20px">${releases.length ? releases.map((r) => `<article class="release-card"><div class="chip-row"><span class="badge ${r.environment === 'production' ? 'ok' : 'accent'}">${esc(r.environment)}</span><span class="badge">${esc(r.version || '—')}</span></div><h3>${esc(r.summary || 'Релиз')}</h3><p class="hint">${esc(r.sha)}${r.url ? ` · <a href="${esc(r.url)}" target="_blank" rel="noreferrer">${esc(r.url)} ↗</a>` : ''}</p><p class="hint">${fmtDate(r.released_at || r.created_at)}${r.rollback ? ` · rollback: ${esc(r.rollback)}` : ''}</p></article>`).join('') : '<div class="empty-state compact"><h3>Релизов нет</h3><p>Локальная версия и preview ещё не публиковались.</p></div>'}</div>
+    </section>
+    <aside class="panel panel-pad"><div class="kicker muted">Зафиксировать подтверждённый релиз</div><form id="release-form" class="form-stack"><label>Задача (необязательно)<select class="input" name="taskId"><option value="">— не менять задачу —</option>${(project.tasks || []).filter((t) => ['COMPLETED', 'RELEASED'].includes(t.status)).map((t) => `<option value="${esc(t.id)}">${esc(t.title)}</option>`).join('')}</select></label><label>Версия<input class="input" name="version" placeholder="2026.11.28"></label><label>Среда<select class="input" name="environment"><option value="preview">preview</option><option value="production">production</option></select></label><label>Git SHA<input class="input" name="sha" required></label><label>URL<input class="input" name="url" type="url" required></label><label>PR URL<input class="input" name="prUrl" type="url"></label><label>Summary<textarea class="textarea" name="summary"></textarea></label><button class="btn btn-accent" type="submit">Зафиксировать RELEASED</button></form></aside>
+  </div>`;
+  renderShell(project, 'releases', body);
+  $('#release-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    try {
+      await api(`/api/projects/${project.id}/releases`, { method: 'POST', body: {
+        taskId: f.taskId.value || undefined,
+        version: f.version.value.trim(), environment: f.environment.value, sha: f.sha.value.trim(),
+        url: f.url.value.trim(), prUrl: f.prUrl.value.trim(), summary: f.summary.value.trim(),
+        releasedAt: new Date().toISOString(),
+      } });
+      toast('Релиз зафиксирован');
+      const fresh = await refreshProjectData(project);
+      renderReleases(fresh);
+    } catch (err) { toast(err.message, true); }
+  });
+}
+
 async function refreshProject(id) {
   const { project } = await api(`/api/projects/${id}`);
   S.project = project;
@@ -1599,6 +2077,10 @@ async function route() {
       else if (S.view === 'compare') renderCompare(project);
       else if (S.view === 'lock') renderLock(project);
       else if (S.view === 'build') renderBuild(project);
+      else if (S.view === 'tasks') renderTasks(project);
+      else if (S.view === 'memory') renderMemory(project);
+      else if (S.view === 'ai') renderAgent(project);
+      else if (S.view === 'releases') renderReleases(project);
       else if (S.view === 'review') renderReview(project);
       else renderTemplates(project);
     } catch (err) {

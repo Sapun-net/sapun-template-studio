@@ -119,9 +119,90 @@ CREATE TABLE IF NOT EXISTS runtimes (
   updated_at TEXT NOT NULL,
   UNIQUE(build_id)
 );
+CREATE TABLE IF NOT EXISTS project_repos (
+  project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+  repo_path TEXT NOT NULL,
+  remote_url TEXT NOT NULL DEFAULT '',
+  branch TEXT NOT NULL DEFAULT 'main',
+  head_sha TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'linked',
+  memory_initialized_at TEXT NOT NULL DEFAULT '',
+  last_checked_at TEXT NOT NULL DEFAULT '',
+  error TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS project_tasks (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL,
+  type TEXT NOT NULL DEFAULT 'improvement',
+  priority TEXT NOT NULL DEFAULT 'normal',
+  status TEXT NOT NULL DEFAULT 'NEW',
+  attachment_json TEXT NOT NULL DEFAULT '[]',
+  plan_md TEXT NOT NULL DEFAULT '',
+  result_md TEXT NOT NULL DEFAULT '',
+  branch TEXT NOT NULL DEFAULT '',
+  changed_files_json TEXT NOT NULL DEFAULT '[]',
+  agent_run_id TEXT NOT NULL DEFAULT '',
+  released_sha TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS agent_runs (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  task_id TEXT NOT NULL DEFAULT '',
+  runner TEXT NOT NULL DEFAULT 'hermes',
+  requested_model TEXT NOT NULL DEFAULT '',
+  requested_effort TEXT NOT NULL DEFAULT '',
+  effective_model TEXT NOT NULL DEFAULT '',
+  effective_effort TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'QUEUED',
+  phase TEXT NOT NULL DEFAULT '',
+  pid INTEGER NOT NULL DEFAULT 0,
+  log_json TEXT NOT NULL DEFAULT '[]',
+  result_md TEXT NOT NULL DEFAULT '',
+  error TEXT NOT NULL DEFAULT '',
+  branch TEXT NOT NULL DEFAULT '',
+  worktree TEXT NOT NULL DEFAULT '',
+  changed_files_json TEXT NOT NULL DEFAULT '[]',
+  commit_sha TEXT NOT NULL DEFAULT '',
+  context_sha256 TEXT NOT NULL DEFAULT '',
+  usage_json TEXT NOT NULL DEFAULT '{}',
+  started_at TEXT NOT NULL DEFAULT '',
+  finished_at TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS agent_capabilities (
+  runner TEXT PRIMARY KEY,
+  payload_json TEXT NOT NULL DEFAULT '{}',
+  fetched_at TEXT NOT NULL,
+  error TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS project_releases (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  version TEXT NOT NULL,
+  environment TEXT NOT NULL DEFAULT 'preview',
+  sha TEXT NOT NULL DEFAULT '',
+  url TEXT NOT NULL DEFAULT '',
+  pr_url TEXT NOT NULL DEFAULT '',
+  summary TEXT NOT NULL DEFAULT '',
+  checks_json TEXT NOT NULL DEFAULT '[]',
+  evidence_json TEXT NOT NULL DEFAULT '[]',
+  rollback TEXT NOT NULL DEFAULT '',
+  released_at TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_candidates_project ON candidates(project_id);
 CREATE INDEX IF NOT EXISTS idx_screenshots_candidate ON screenshots(candidate_id);
 CREATE INDEX IF NOT EXISTS idx_runtimes_project ON runtimes(project_id);
+CREATE INDEX IF NOT EXISTS idx_tasks_project ON project_tasks(project_id);
+CREATE INDEX IF NOT EXISTS idx_agent_runs_project ON agent_runs(project_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_releases_project ON project_releases(project_id, created_at);
 `;
 
 export function getDb() {
@@ -192,6 +273,10 @@ export function getProject(pid) {
   p.lock = getLock(pid);
   p.builds = getBuilds(pid);
   p.reviews = getReviews(pid);
+  p.repo = getProjectRepo(pid);
+  p.tasks = getProjectTasks(pid);
+  p.agentRuns = getAgentRuns(pid);
+  p.releases = getReleases(pid);
   p.runs = d.prepare('SELECT * FROM search_runs WHERE project_id = ? ORDER BY started_at DESC LIMIT 10').all().map((r) => ({
     ...plain(r),
     sources: parseJson(r.sources_json, {}),
@@ -457,6 +542,167 @@ export function updateRuntime(buildId, fields = {}) {
   vals.push(nowIso(), buildId);
   d.prepare(`UPDATE runtimes SET ${sets.join(', ')} WHERE build_id = ?`).run(...vals);
   return getRuntime(buildId);
+}
+
+export function hydrateAgentRun(row) {
+  if (!row) return null;
+  const run = plain(row);
+  run.log = parseJson(run.log_json, []);
+  run.changed_files = parseJson(run.changed_files_json, []);
+  run.usage = parseJson(run.usage_json, {});
+  delete run.log_json;
+  delete run.changed_files_json;
+  delete run.usage_json;
+  return run;
+}
+
+export function hydrateTask(row) {
+  if (!row) return null;
+  const task = plain(row);
+  task.attachments = parseJson(task.attachment_json, []);
+  task.changed_files = parseJson(task.changed_files_json, []);
+  delete task.attachment_json;
+  delete task.changed_files_json;
+  return task;
+}
+
+export function getProjectRepo(projectId) {
+  return plain(getDb().prepare('SELECT * FROM project_repos WHERE project_id = ?').get(projectId));
+}
+
+export function saveProjectRepo({ projectId, repoPath, remoteUrl = '', branch = 'main', headSha = '', status = 'linked', memoryInitializedAt = '', error = '', lastCheckedAt = nowIso() }) {
+  const existing = getProjectRepo(projectId);
+  const ts = nowIso();
+  getDb().prepare(`INSERT INTO project_repos
+    (project_id,repo_path,remote_url,branch,head_sha,status,memory_initialized_at,last_checked_at,error,created_at,updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(project_id) DO UPDATE SET
+      repo_path=excluded.repo_path, remote_url=excluded.remote_url, branch=excluded.branch, head_sha=excluded.head_sha,
+      status=excluded.status, memory_initialized_at=excluded.memory_initialized_at, last_checked_at=excluded.last_checked_at,
+      error=excluded.error, updated_at=excluded.updated_at`)
+    .run(projectId, repoPath, remoteUrl || '', branch || 'main', headSha || '', status || 'linked',
+      memoryInitializedAt || existing?.memory_initialized_at || '', lastCheckedAt, error || '', existing?.created_at || ts, ts);
+  return getProjectRepo(projectId);
+}
+
+export function updateProjectRepo(projectId, fields = {}) {
+  const allowed = ['repo_path', 'remote_url', 'branch', 'head_sha', 'status', 'memory_initialized_at', 'last_checked_at', 'error'];
+  const sets = [];
+  const vals = [];
+  for (const [key, value] of Object.entries(fields)) {
+    if (!allowed.includes(key)) continue;
+    sets.push(`${key} = ?`);
+    vals.push(value);
+  }
+  if (!sets.length) return getProjectRepo(projectId);
+  sets.push('updated_at = ?');
+  vals.push(nowIso(), projectId);
+  getDb().prepare(`UPDATE project_repos SET ${sets.join(', ')} WHERE project_id = ?`).run(...vals);
+  return getProjectRepo(projectId);
+}
+
+export function getProjectTasks(projectId) {
+  return getDb().prepare('SELECT * FROM project_tasks WHERE project_id = ? ORDER BY created_at DESC').all(projectId).map(hydrateTask);
+}
+
+export function getProjectTask(taskId) {
+  return hydrateTask(getDb().prepare('SELECT * FROM project_tasks WHERE id = ?').get(taskId));
+}
+
+export function createProjectTask({ projectId, title, description, type = 'improvement', priority = 'normal', attachments = [] }) {
+  const taskId = id('tsk');
+  const ts = nowIso();
+  getDb().prepare(`INSERT INTO project_tasks
+    (id,project_id,title,description,type,priority,status,attachment_json,created_at,updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?)`)
+    .run(taskId, projectId, String(title || '').trim() || String(description || '').trim().slice(0, 80), String(description || ''),
+      type || 'improvement', priority || 'normal', 'NEW', JSON.stringify(attachments || []), ts, ts);
+  getDb().prepare('UPDATE projects SET updated_at = ? WHERE id = ?').run(ts, projectId);
+  return getProjectTask(taskId);
+}
+
+export function updateProjectTask(taskId, fields = {}) {
+  const allowed = ['title', 'description', 'type', 'priority', 'status', 'attachment_json', 'plan_md', 'result_md', 'branch', 'changed_files_json', 'agent_run_id', 'released_sha'];
+  const sets = [];
+  const vals = [];
+  for (const [key, value] of Object.entries(fields)) {
+    if (!allowed.includes(key)) continue;
+    sets.push(`${key} = ?`);
+    vals.push(key.endsWith('_json') && Array.isArray(value) ? JSON.stringify(value) : value);
+  }
+  if (!sets.length) return getProjectTask(taskId);
+  sets.push('updated_at = ?');
+  vals.push(nowIso(), taskId);
+  getDb().prepare(`UPDATE project_tasks SET ${sets.join(', ')} WHERE id = ?`).run(...vals);
+  return getProjectTask(taskId);
+}
+
+export function getAgentRuns(projectId, limit = 30) {
+  return getDb().prepare('SELECT * FROM agent_runs WHERE project_id = ? ORDER BY created_at DESC LIMIT ?').all(projectId, Number(limit) || 30).map(hydrateAgentRun);
+}
+
+export function getAgentRun(runId) {
+  return hydrateAgentRun(getDb().prepare('SELECT * FROM agent_runs WHERE id = ?').get(runId));
+}
+
+export function createAgentRun({ projectId, taskId = '', runner, requestedModel, requestedEffort, effectiveModel = '', effectiveEffort = '', status = 'QUEUED', phase = 'plan', contextSha256 = '' }) {
+  const runId = id('run');
+  const ts = nowIso();
+  getDb().prepare(`INSERT INTO agent_runs
+    (id,project_id,task_id,runner,requested_model,requested_effort,effective_model,effective_effort,status,phase,context_sha256,created_at,updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(runId, projectId, taskId || '', runner || 'hermes', requestedModel || '', requestedEffort || '',
+      effectiveModel || '', effectiveEffort || '', status, phase, contextSha256 || '', ts, ts);
+  return getAgentRun(runId);
+}
+
+export function updateAgentRun(runId, fields = {}) {
+  const allowed = ['task_id', 'runner', 'requested_model', 'requested_effort', 'effective_model', 'effective_effort', 'status', 'phase', 'pid', 'log_json', 'result_md', 'error', 'branch', 'worktree', 'changed_files_json', 'commit_sha', 'context_sha256', 'usage_json', 'started_at', 'finished_at'];
+  const sets = [];
+  const vals = [];
+  for (const [key, value] of Object.entries(fields)) {
+    if (!allowed.includes(key)) continue;
+    sets.push(`${key} = ?`);
+    if (key === 'log_json' && Array.isArray(value)) vals.push(JSON.stringify(value.slice(-500)));
+    else if (key === 'changed_files_json' && Array.isArray(value)) vals.push(JSON.stringify(value));
+    else if (key === 'usage_json' && value && typeof value === 'object') vals.push(JSON.stringify(value));
+    else if (key === 'pid') vals.push(Number(value) || 0);
+    else vals.push(value);
+  }
+  if (!sets.length) return getAgentRun(runId);
+  sets.push('updated_at = ?');
+  vals.push(nowIso(), runId);
+  getDb().prepare(`UPDATE agent_runs SET ${sets.join(', ')} WHERE id = ?`).run(...vals);
+  return getAgentRun(runId);
+}
+
+export function getAgentCapabilities(runnerName) {
+  const row = getDb().prepare('SELECT * FROM agent_capabilities WHERE runner = ?').get(runnerName);
+  if (!row) return null;
+  return { ...plain(row), payload: parseJson(row.payload_json, {}) };
+}
+
+export function saveAgentCapabilities(runnerName, payload, error = '') {
+  const ts = nowIso();
+  getDb().prepare(`INSERT INTO agent_capabilities (runner,payload_json,fetched_at,error) VALUES (?,?,?,?)
+    ON CONFLICT(runner) DO UPDATE SET payload_json=excluded.payload_json, fetched_at=excluded.fetched_at, error=excluded.error`)
+    .run(runnerName, JSON.stringify(payload || {}), ts, error || '');
+  return getAgentCapabilities(runnerName);
+}
+
+export function getReleases(projectId) {
+  return getDb().prepare('SELECT * FROM project_releases WHERE project_id = ? ORDER BY created_at DESC').all(projectId)
+    .map((r) => ({ ...plain(r), checks: parseJson(r.checks_json, []), evidence: parseJson(r.evidence_json, []) }));
+}
+
+export function saveRelease({ projectId, version, environment = 'preview', sha = '', url = '', prUrl = '', summary = '', checks = [], evidence = [], rollback = '', releasedAt = '' }) {
+  const rid = id('rel');
+  getDb().prepare(`INSERT INTO project_releases
+    (id,project_id,version,environment,sha,url,pr_url,summary,checks_json,evidence_json,rollback,released_at,created_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(rid, projectId, version || '', environment || 'preview', sha || '', url || '', prUrl || '', summary || '',
+      JSON.stringify(checks || []), JSON.stringify(evidence || []), rollback || '', releasedAt || '', nowIso());
+  return getReleases(projectId)[0];
 }
 
 export function saveReview({ projectId, buildId, status, report }) {
