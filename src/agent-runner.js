@@ -401,7 +401,7 @@ export async function runHermesProcess({ binary, prompt, cwd, model, effort, max
   if (state.stopped && state.stopReason === 'owner') {
     throw Object.assign(new Error('Выполнение остановлено'), { code: 'STOPPED', log: state.log });
   }
-  if (state.timedOut || exit.code !== 0) {
+  if (state.timedOut || exit.code !== 0 || state.structuredError) {
     const diagnosis = classifyHermesFailure({
       exitCode: exit.code,
       signal: exit.signal,
