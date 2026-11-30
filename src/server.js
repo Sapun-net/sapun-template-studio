@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { rehearsalAccess } from './rehearsal-access.js';
 import { spawn } from 'node:child_process';
 import { reserveAttempt, getAttempt, finishAttempt, runView, requestAttemptStop, readEvents, recordEvent, setAttemptActivity,
   ownershipEvidence, claimStaleAttempt, adoptLegacyAttempt, releaseAttemptManually, WORKER_TIMEOUT_MS } from './agent-state.js';
@@ -45,6 +46,7 @@ import {
 
 const PORT = Number(process.env.PORT || 4123);
 const HOST = process.env.HOST || '127.0.0.1';
+const guardRehearsal = rehearsalAccess(process.env, HOST);
 const jobs = new Map();
 const previewServers = new Map();
 const MAX_BODY = 2 * 1024 * 1024;
@@ -284,10 +286,22 @@ async function pinSource(candidate, log) {
 }
 
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, `http://${req.headers.host || '127.0.0.1'}`);
-  const pathname = url.pathname;
   try {
+    // Parse only origin-form request targets. The Host header is checked by the
+    // rehearsal guard instead of using untrusted input as a URL base.
+    if (!req.url?.startsWith('/') || req.url.startsWith('//') || req.url.includes('\\')) {
+      json(res, 400, { error: 'Некорректный адрес запроса' });
+      return;
+    }
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const pathname = url.pathname;
+    const rejection = guardRehearsal?.(req, res, pathname);
+    if (rejection) {
+      json(res, rejection, { error: 'Доступ к этому действию в режиме репетиции закрыт' });
+      return;
+    }
     if (pathname === '/api/health') {
+      getDb().prepare('SELECT 1').get();
       json(res, 200, { ok: true, app: 'SAPUN Site Studio', version: '0.1.0', time: nowIso(), adapters: ADAPTERS.map((a) => ({ id: a.id, label: a.label })) });
       return;
     }
@@ -808,6 +822,15 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (rest === '/agent' && req.method === 'GET') {
+        if (guardRehearsal) {
+          json(res, 200, {
+            runners: [], cached_at: '', previews: {},
+            repo: getProjectRepo(projectId),
+            tasks: getProjectTasks(projectId),
+            runs: getAgentRuns(projectId).map((run) => runView(run, { events: false })),
+          });
+          return;
+        }
         const cached = getAgentCapabilities('hermes');
         const runs = getAgentRuns(projectId).map((run) => decorateRun(runView(run, { events: false })));
         const watching = runs.some((run) => run.active);
@@ -1316,10 +1339,14 @@ const server = http.createServer(async (req, res) => {
 });
 
 getDb();
-reconcileRuntimes(listRuntimes()).catch((err) => console.error('[runtime reconcile]', err));
+if (!guardRehearsal) reconcileRuntimes(listRuntimes()).catch((err) => console.error('[runtime reconcile]', err));
 server.listen(PORT, HOST, () => {
-  console.log(`SAPUN Site Studio: http://${HOST}:${PORT}`);
-  console.log(`Данные: ${DATA_DIR}`);
+  if (guardRehearsal) {
+    console.log(JSON.stringify({ at: nowIso(), event: 'studio.rehearsal.listening', host: HOST, port: PORT }));
+  } else {
+    console.log(`SAPUN Site Studio: http://${HOST}:${PORT}`);
+    console.log(`Данные: ${DATA_DIR}`);
+  }
 });
 
 async function shutdown() {

@@ -1,7 +1,7 @@
 import fsp from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { chromium } from 'playwright-core';
+import { launchStudioBrowser } from './host-runtime.js';
 import { PNG } from 'pngjs';
 import { DATA_DIR, MEDIA_DIR, ensureDir, nowIso } from './util.js';
 import { serveDir } from './static-preview.js';
@@ -168,7 +168,7 @@ export async function runFidelityReview({ project, selection, build, log = () =>
 
   const served = await serveDir(siteDir);
   const outDir = ensureDir(path.join(MEDIA_DIR, 'reviews', build.id));
-  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const browser = await launchStudioBrowser();
   const result = { build_id: build.id, reference: candidate.demo_url, implemented: served.url, widths: {}, pixel: {}, checks: [], deviations: [], status: 'BLOCKED', captured_at: nowIso() };
   try {
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 1, reducedMotion: 'reduce' });
