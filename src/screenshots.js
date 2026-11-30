@@ -1,6 +1,6 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { chromium } from 'playwright-core';
+import { launchStudioBrowser } from './host-runtime.js';
 import { DATA_DIR, MEDIA_DIR, ensureDir, slugify } from './util.js';
 import { prepareStaticPreview } from './static-preview.js';
 import { saveScreenshots, setCandidateStatus, getCandidate } from './db.js';
@@ -190,7 +190,7 @@ async function captureForCandidate(browser, candidate, { log = () => {}, forceSt
 }
 
 export async function captureCandidates(candidateIds, { log = () => {}, onProgress = () => {}, forceStatic = false } = {}) {
-  const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--disable-dev-shm-usage'] });
+  const browser = await launchStudioBrowser({ args: ['--disable-dev-shm-usage'] });
   const results = [];
   try {
     for (const cid of candidateIds) {

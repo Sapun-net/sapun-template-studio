@@ -1,3 +1,4 @@
+import { studioPython } from './host-runtime.js';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
@@ -122,7 +123,7 @@ export async function startWorktreePreview({ runId, worktree }) {
     if (!fs.existsSync(bin)) throw new Error('Vite не установлен в worktree');
     command = process.execPath; args = [bin, '--host', '127.0.0.1', '--port', String(port), '--strictPort'];
   } else {
-    command = 'python3'; args = ['-m', 'http.server', String(port), '--bind', '127.0.0.1', '--directory', dir];
+    command = studioPython(); args = ['-m', 'http.server', String(port), '--bind', '127.0.0.1', '--directory', dir];
   }
   log(`Запускаю ${stack.label} на http://127.0.0.1:${port}`);
   const child = spawnLogged(command, args, dir, log);

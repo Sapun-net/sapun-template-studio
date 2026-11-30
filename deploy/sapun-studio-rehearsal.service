@@ -1,0 +1,32 @@
+[Unit]
+Description=SAPUN Site Studio read-only migration rehearsal
+After=local-fs.target
+
+[Service]
+User=sapun-studio
+Group=sapun-studio
+WorkingDirectory=/opt/sapun-studio/rehearsal
+Environment=HOST=127.0.0.1
+Environment=PORT=4544
+Environment=STUDIO_DATA_DIR=/var/lib/sapun-studio/rehearsal/data
+Environment=STUDIO_REHEARSAL_ORIGIN=http://127.0.0.1:4544
+Environment=STUDIO_REHEARSAL_PASSWORD_FILE=/etc/sapun-studio/rehearsal-owner
+ExecStart=/opt/sapun-studio/node/bin/node src/server.js
+Restart=on-failure
+RestartSec=3s
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/sapun-studio/rehearsal/data
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+[Install]
+WantedBy=multi-user.target

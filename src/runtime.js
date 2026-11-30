@@ -1,3 +1,4 @@
+import { studioPython } from './host-runtime.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -214,7 +215,7 @@ function startCommand(dir, stack, port) {
     return { command: process.execPath, args: [bin, '--host', HOST, '--port', String(port), '--strictPort'] };
   }
   if (stack.id === 'static') {
-    return { command: 'python3', args: ['-m', 'http.server', String(port), '--bind', HOST, '--directory', dir] };
+    return { command: studioPython(), args: ['-m', 'http.server', String(port), '--bind', HOST, '--directory', dir] };
   }
   throw new Error(`Нет адаптера запуска для стека ${stack.id}`);
 }
