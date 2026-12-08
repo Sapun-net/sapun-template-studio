@@ -102,7 +102,7 @@ function findVariant(id) {
   return null;
 }
 
-export function renderProfessionalView(id, { embed = false } = {}) {
+export function renderProfessionalView(id, { embed = false, html: htmlOverride = null } = {}) {
   const variant = findVariant(id);
   if (!variant) return null;
   const col = collectionOf(variant);
@@ -111,9 +111,10 @@ export function renderProfessionalView(id, { embed = false } = {}) {
     .join('\n');
   const fonts = (col?.fonts || []).map((href) => `<link rel="stylesheet" href="${escapeHtml(href)}">`).join('');
   const brand = col?.id === 'bootstrap' || col?.id === 'startbootstrap-modern-business' ? `<style>${BRAND_CSS}</style>` : '';
+  const raw = htmlOverride ?? variant.html;
   const html = col?.wrapper === 'html5up'
-    ? `<div id="wrapper"><div id="main"><div class="inner">${variant.html}</div></div></div>`
-    : variant.html;
+    ? `<div id="wrapper"><div id="main"><div class="inner">${raw}</div></div></div>`
+    : raw;
   return `<!doctype html>
 <html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">

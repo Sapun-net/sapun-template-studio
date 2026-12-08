@@ -308,6 +308,101 @@ export function createEngine(ui) {
     </article>`;
   }
 
+
+  /* ---------------- discovery & approved reuse ---------------- */
+
+  function discoverPanel() {
+    return `<section class="panel" id="discover">
+      <div class="row-between" style="padding:16px 18px;border-bottom:1px solid var(--line)">
+        <div>
+          <div class="kicker muted">Поиск дизайна · каталог 42 + Free Template Registry</div>
+          <h3 style="margin:6px 0 0;font-size:20px">Подбор под задачу</h3>
+          <p class="pro-lede">Опишите задачу — студия покажет источники с доступным кодом и лицензией, подходящие композиции и чего в библиотеке не хватает.</p>
+        </div>
+      </div>
+      <div style="padding:14px 18px;border-bottom:1px solid var(--line)">
+        <textarea id="disc-brief" rows="3" style="width:100%;font:inherit;padding:10px 12px;border:1px solid var(--line-strong);border-radius:8px" placeholder="Например: страница услуг — первый экран, три этапа, преимущества и четыре тарифа"></textarea>
+        <div class="chip-row" style="margin-top:10px">
+          <button class="btn btn-sm" id="disc-go">Найти дизайн</button>
+          <span class="muted small" id="disc-status"></span>
+        </div>
+      </div>
+      <div id="disc-result"></div>
+      <div id="disc-approved" style="padding:14px 18px;border-top:1px solid var(--line)"></div>
+    </section>`;
+  }
+
+  function discResult(d) {
+    const src = d.sources.map((s) => `<li><a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.name)}</a> · ${esc(s.license)} · ${esc(s.matched.join(', '))}<br><span class="muted small">${esc(s.note || '')}</span></li>`).join('');
+    const refs = d.references.map((r) => `<li>${esc(r.name)} — только вдохновение, код не переносится</li>`).join('');
+    const vars = d.variants.slice(0, 12).map((v) => `<button class="chip" data-open-variant="${esc(v.id)}">${esc(v.title)}</button>`).join('');
+    return `<div style="padding:14px 18px">
+      <div class="kicker muted">Категории</div>
+      <div class="chip-row" style="margin:6px 0 14px">${d.categories.map((c) => `<span class="chip">${esc(c)}</span>`).join('') || '<span class="muted small">не распознаны</span>'}</div>
+      <div class="kicker muted">Источники с кодом</div>
+      <ol style="margin:8px 0 14px;padding-left:18px">${src || '<li class="muted">нет подходящих</li>'}</ol>
+      ${refs ? `<div class="kicker muted">Визуальные референсы</div><ul style="margin:8px 0 14px;padding-left:18px;color:var(--muted)">${refs}</ul>` : ''}
+      <div class="kicker muted">Композиции в библиотеке</div>
+      <div class="chip-row" style="margin:8px 0 10px">${vars || '<span class="muted small">нет</span>'}</div>
+      ${d.gaps.length ? `<div class="notice">Не хватает утверждённых композиций: ${d.gaps.map(esc).join(', ')}. Нужен новый источник или новая приёмка.</div>` : ''}
+    </div>`;
+  }
+
+  async function renderApproved() {
+    const mount = document.querySelector('#disc-approved');
+    if (!mount) return;
+    try {
+      const { items } = await api('/api/engine/approved');
+      if (!items.length) {
+        mount.innerHTML = `<div class="kicker muted">Утверждённые композиции</div><p class="muted small" style="margin:6px 0 0">Пока нет. Утверждение делает владелец кнопкой «Утвердить» на карточке.</p>`;
+        return;
+      }
+      mount.innerHTML = `<div class="kicker muted">Утверждённые композиции</div>
+        <div class="chip-row" style="margin-top:8px">${items.map((i) => `<button class="chip" data-compose="${esc(i.id)}">${esc(i.title)} · собрать</button>`).join('')}</div>`;
+      mount.querySelectorAll('[data-compose]').forEach((b) => b.addEventListener('click', () => composeDialog(b.dataset.compose)));
+    } catch (err) { mount.innerHTML = `<div class="notice notice-danger">${esc(err.message)}</div>`; }
+  }
+
+  async function composeDialog(id) {
+    const mount = document.querySelector('#disc-approved');
+    const { slots } = await api(`/api/engine/approved/${encodeURIComponent(id)}/slots`);
+    mount.innerHTML = `<div class="kicker muted">Сборка утверждённой композиции · ${esc(id)}</div>
+      <p class="muted small" style="margin:6px 0 10px">Замените текст в слотах. Вёрстка, отступы и типографика не меняются.</p>
+      <div style="display:grid;gap:8px;max-height:320px;overflow:auto;padding-right:6px">
+        ${slots.map((s) => `<label style="display:grid;gap:3px"><span class="muted small">${esc(s.tag)} · слот ${s.i}</span>
+          <input data-slot="${s.i}" value="${esc(s.text)}" style="font:inherit;padding:6px 9px;border:1px solid var(--line-strong);border-radius:6px"></label>`).join('')}
+      </div>
+      <div class="chip-row" style="margin-top:10px"><button class="btn btn-sm" id="compose-go">Собрать и открыть</button><span class="muted small" id="compose-msg"></span></div>`;
+    mount.querySelector('#compose-go').addEventListener('click', async () => {
+      const content = {};
+      mount.querySelectorAll('[data-slot]').forEach((i) => { content[i.dataset.slot] = i.value; });
+      const msg = mount.querySelector('#compose-msg');
+      msg.textContent = 'собираю…';
+      try {
+        const res = await api(`/api/engine/approved/${encodeURIComponent(id)}/compose`, { method: 'POST', body: { content } });
+        msg.textContent = `готово: ${res.applied} из ${res.slots} слотов`;
+        window.open(res.url, '_blank');
+      } catch (err) { msg.textContent = err.message; }
+    });
+  }
+
+  function wireDiscover() {
+    document.querySelector('#disc-go')?.addEventListener('click', async () => {
+      const brief = document.querySelector('#disc-brief').value.trim();
+      const status = document.querySelector('#disc-status');
+      const out = document.querySelector('#disc-result');
+      if (!brief) { status.textContent = 'опишите задачу'; return; }
+      status.textContent = 'ищу…';
+      try {
+        const d = await api('/api/engine/discover', { method: 'POST', body: { brief } });
+        out.innerHTML = discResult(d);
+        status.textContent = `${d.sources.length} источников · ${d.variants.length} композиций`;
+        out.querySelectorAll('[data-open-variant]').forEach((b) => b.addEventListener('click', () => window.open(`/api/engine/professional/${encodeURIComponent(b.dataset.openVariant)}/view`, '_blank')));
+      } catch (err) { out.innerHTML = `<div class="notice notice-danger">${esc(err.message)}</div>`; status.textContent = ''; }
+    });
+    renderApproved();
+  }
+
   function proGallery(pro) {
     const cats = pro.categories || [];
     const total = cats.reduce((n, c) => n + c.variants.length, 0);
@@ -455,6 +550,7 @@ export function createEngine(ui) {
     S.pro = pro;
 
     setShell(project, 'library', `
+      ${discoverPanel()}
       ${proGallery(pro)}
       <div class="row-between" style="margin:28px 0 12px">
         <div class="kicker muted">Компоненты SAPUN · ёмкость и хеши. Демонстрационные, не утверждены владельцем.</div>
@@ -466,6 +562,7 @@ export function createEngine(ui) {
       <div id="lib-preview" style="margin-top:20px"></div>
     `);
     wirePro(project);
+    wireDiscover();
 
     document.querySelector('#approve-shared')?.addEventListener('click', async () => {
       if (!confirm('Зафиксировать текущие общие токены и базовые стили как утверждённые? Любое последующее изменение потребует нового утверждения.')) return;

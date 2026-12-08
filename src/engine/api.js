@@ -10,6 +10,7 @@ import { listContent } from './layout/render.js';
 import { saveComparison, listComparisons } from './store.js';
 import { syncBrandLibrary, approveItem, verifyLibrary, ensureBrandShareLocked } from './library.js';
 import { listProfessional, renderProfessionalView, renderCompare, decideProfessional, addProfessionalSource, professionalAsset } from './professional.js';
+import { discover, freezeApproved, unfreezeApproved, listApproved, approvedSlots, composeApproved, composedView } from './discover.js';
 import { loadBrand, loadPattern, renderSection, buildDocument } from './layout/render.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -112,6 +113,46 @@ export async function handleEngineApi({ req, res, pathname, searchParams, json, 
     return true;
   }
 
+  /* ---------- discovery & approved compositions ---------- */
+
+  if (pathname === '/api/engine/discover' && req.method === 'POST') {
+    const body = await readBody(req);
+    json(res, 200, discover({ brief: body.brief, categories: body.categories }));
+    return true;
+  }
+
+  if (pathname === '/api/engine/approved' && req.method === 'GET') {
+    json(res, 200, { items: listApproved() });
+    return true;
+  }
+
+  const approvedSlotsMatch = pathname.match(/^\/api\/engine\/approved\/([^/]+)\/slots$/);
+  if (approvedSlotsMatch && req.method === 'GET') {
+    try { json(res, 200, { slots: approvedSlots(decodeURIComponent(approvedSlotsMatch[1])) }); }
+    catch (err) { json(res, 404, { error: err.message }); }
+    return true;
+  }
+
+  const approvedCompose = pathname.match(/^\/api\/engine\/approved\/([^/]+)\/compose$/);
+  if (approvedCompose && req.method === 'POST') {
+    const body = await readBody(req);
+    try { json(res, 200, composeApproved(decodeURIComponent(approvedCompose[1]), body.content || {})); }
+    catch (err) { json(res, 409, { error: err.message }); }
+    return true;
+  }
+
+  const composedMatch = pathname.match(/^\/api\/engine\/approved\/([^/]+)\/composed\/([a-f0-9]+)$/);
+  if (composedMatch && req.method === 'GET') {
+    const doc = composedView(decodeURIComponent(composedMatch[1]), composedMatch[2]);
+    if (!doc) { json(res, 404, { error: 'Сборка не найдена' }); return true; }
+    const rawId = decodeURIComponent(composedMatch[1]);
+    const html = renderProfessionalView(rawId.startsWith('test-') ? rawId.slice(5) : rawId, { html: doc.html });
+    if (!html) { json(res, 404, { error: 'Вариант не найден' }); return true; }
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+    res.end(html);
+    return true;
+  }
+
   const assetMatch = pathname.match(/^\/api\/engine\/professional\/asset\/(.+)$/);
   if (assetMatch && req.method === 'GET') {
     const file = professionalAsset(decodeURIComponent(assetMatch[1]));
@@ -148,7 +189,13 @@ export async function handleEngineApi({ req, res, pathname, searchParams, json, 
   const proDecide = pathname.match(/^\/api\/engine\/professional\/([^/]+)\/decide$/);
   if (proDecide && req.method === 'POST') {
     const body = await readBody(req);
-    try { json(res, 200, { decision: decideProfessional(decodeURIComponent(proDecide[1]), { decision: body.decision, by: 'owner' }) }); }
+    const id = decodeURIComponent(proDecide[1]);
+    try {
+      const decision = decideProfessional(id, { decision: body.decision, by: 'owner' });
+      if (body.decision === 'approved') freezeApproved(id, { by: 'owner' });
+      if (body.decision !== 'approved') unfreezeApproved(id);
+      json(res, 200, { decision });
+    }
     catch (err) { json(res, 409, { error: err.message }); }
     return true;
   }
