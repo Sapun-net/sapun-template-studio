@@ -123,7 +123,8 @@ function detectFramework(appDir) {
 
 /* ---------------- volume sync ---------------- */
 
-export function syncToVolume(volume, srcDir, { keepModules = false } = {}) {
+export function syncToVolume(volume, srcDirInput, { keepModules = false } = {}) {
+  const srcDir = path.resolve(srcDirInput);
   // tar без сохранения владельца: uid хоста и контейнера не совпадают.
   const copy = 'tar -C /src -cf - . | tar -C /app -xf - --no-same-owner --overwrite';
   const cmd = keepModules ? copy : `rm -rf /app/* /app/.[!.]* 2>/dev/null; ${copy}`;
@@ -142,6 +143,8 @@ export async function buildInSandbox(id, appDir) {
 
   const sync = await syncToVolume(volume, appDir);
   if (sync.code !== 0) throw new Error(`Копирование исходников: ${sync.out.slice(-300)}`);
+  const check = await docker(['run', '--rm', ...sandboxFlags(['-v', `${volume}:/app:ro`]), IMAGE, 'test', '-f', '/app/package.json'], { timeout: 60000 });
+  if (check.code !== 0) throw new Error(`Исходники не попали в том: ${appDir}. Docker видит только каталоги, отданные Colima в общий доступ (домашний каталог), а не /tmp.`);
 
   const steps = [];
   const install = await docker(['run', '--rm', ...buildFlags(['-v', `${volume}:/app`, '-w', '/app', '--memory', '3g']),
