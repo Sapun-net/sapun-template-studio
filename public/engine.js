@@ -423,6 +423,23 @@ export function createEngine(ui) {
       </section>
 
       <section class="panel panel-pad" style="margin-top:16px">
+        <div class="kicker muted">Композиции на реальной странице</div>
+        <p class="muted" style="margin:6px 0 10px">Студия находит слоты страницы, предлагает библиотечные композиции и записывает выбор в <span class="mono">design-engine.plan.json</span>. Компоненты сайта читают этот файл: оформление меняется настоящими вариантами компонентов, содержание и ссылки не трогаются.</p>
+        <div class="grid-2">
+          <label>Адрес страницы<input class="input" id="sec-url" value="${esc(data.site ? `${data.site.baseUrl}/ru/services` : '')}" placeholder="http://127.0.0.1:3105/ru/services"></label>
+          <label>Worktree<input class="input" id="sec-repo" value="${esc(data.site?.repoPath || '')}" placeholder="/Users/oleg/Developer/sapun-de-services"></label>
+        </div>
+        <div class="row-gap" style="margin-top:12px">
+          <button class="btn btn-accent" id="sec-scan">Найти секции страницы</button>
+          <button class="btn btn-ghost" id="sec-apply" disabled>Применить и закоммитить</button>
+          <button class="btn btn-ghost" id="sec-approve" disabled>Утвердить оформление</button>
+          <button class="btn btn-ghost" id="sec-compare">Сравнить исходную и улучшенную</button>
+        </div>
+        <div id="sec-progress" style="margin-top:10px"></div>
+        <div id="sec-slots"></div>
+      </section>
+
+      <section class="panel panel-pad" style="margin-top:16px">
         <div class="kicker muted">Применить композицию к действующей странице</div>
         <p class="muted" style="margin:6px 0 12px">Меры берутся из вариантов библиотеки. План измеряет реальные абзацы страницы и пишет CSS в изолированный worktree — содержание, разметка и скрипты не меняются.</p>
         <div class="grid-2">
@@ -457,6 +474,81 @@ export function createEngine(ui) {
         });
       } catch (err) { mount.innerHTML = `<div class="notice notice-danger">${esc(err.message)}</div>`; }
     }
+
+    let foundSlots = [];
+    const secRepo = () => document.querySelector('#sec-repo').value.trim();
+    const secUrl = () => document.querySelector('#sec-url').value.trim();
+
+    document.querySelector('#sec-scan')?.addEventListener('click', async () => {
+      const mount = document.querySelector('#sec-progress');
+      const list = document.querySelector('#sec-slots');
+      mount.innerHTML = '<div class="job-line"><span class="spinner-sm"></span> смотрю разметку страницы…</div>';
+      list.innerHTML = '';
+      try {
+        const { jobId } = await api(`/api/projects/${project.id}/sections/scan`, { method: 'POST', body: { url: secUrl(), repoPath: secRepo(), route: '/ru/services' } });
+        pollJob(jobId, mount, (result) => {
+          foundSlots = result.slots || [];
+          mount.innerHTML = `<div class="notice notice-ok">Найдено слотов: ${foundSlots.length}. Выберите вариант — он сразу откроется в worktree, скриншот ниже.</div>`;
+          list.innerHTML = foundSlots.map((s) => `<article class="panel panel-pad" style="margin-top:12px">
+            <div class="row-between"><div><div class="kicker muted">${esc(s.id)}</div><h3 style="margin:4px 0 2px">${esc(s.label)}</h3></div><span class="badge">${esc(s.headingChars)} + ${esc(s.bodyChars)} знаков</span></div>
+            <p class="muted" style="margin:4px 0 10px">${esc(s.heading)}</p>
+            <div class="chip-row">${s.variants.map((v) => `<button class="chip" data-slot="${esc(s.id)}" data-variant="${esc(v.id)}" title="${esc(v.useWhen)}">${esc(v.title)}${v.current ? ' · сейчас' : ''}</button>`).join('')}</div>
+            <div id="sec-shot-${esc(s.id)}" style="margin-top:10px"></div>
+          </article>`).join('');
+          bindSlotButtons();
+        });
+      } catch (err) { mount.innerHTML = `<div class="notice notice-danger">${esc(err.message)}</div>`; }
+    });
+
+    function bindSlotButtons() {
+      document.querySelectorAll('[data-slot][data-variant]').forEach((b) => b.addEventListener('click', async () => {
+        const slot = b.dataset.slot;
+        const variant = b.dataset.variant;
+        const mount = document.querySelector(`#sec-shot-${slot}`);
+        mount.innerHTML = '<div class="job-line"><span class="spinner-sm"></span> применяю вариант и снимаю секцию…</div>';
+        try {
+          const { jobId } = await api(`/api/projects/${project.id}/sections/preview`, { method: 'POST', body: { url: secUrl(), repoPath: secRepo(), route: '/ru/services', slot, variant } });
+          pollJob(jobId, mount, (result) => {
+            document.querySelector('#sec-apply').disabled = false;
+            document.querySelector('#sec-approve').disabled = false;
+            mount.innerHTML = `${result.ready ? '' : '<div class="notice notice-warn">Сборка не подтвердила смену варианта — проверьте вручную.</div>'}
+              <div class="kicker muted" style="margin-bottom:6px">${esc(slot)} · ${esc(variant)}</div>
+              <img src="${esc(result.imageUrl)}?t=${Date.now()}" alt="${esc(slot)} ${esc(variant)}" style="width:100%;border:1px solid var(--line);border-radius:10px;display:block">`;
+          });
+        } catch (err) { mount.innerHTML = `<div class="notice notice-danger">${esc(err.message)}</div>`; }
+      }));
+    }
+
+    document.querySelector('#sec-apply')?.addEventListener('click', async () => {
+      const mount = document.querySelector('#sec-progress');
+      try {
+        const r = await api(`/api/projects/${project.id}/sections/apply`, { method: 'POST', body: { repoPath: secRepo(), route: '/ru/services' } });
+        mount.innerHTML = `<div class="notice notice-ok">Применено и закоммичено: <span class="mono">${esc(r.committed)}</span> · ${esc(Object.entries(r.plan).map(([k, v]) => `${k}=${v}`).join(', '))}</div>`;
+        document.querySelector('#sec-approve').disabled = false;
+      } catch (err) { mount.innerHTML = `<div class="notice notice-danger">${esc(err.message)}</div>`; }
+    });
+
+    document.querySelector('#sec-compare')?.addEventListener('click', async () => {
+      const mount = document.querySelector('#sec-progress');
+      mount.innerHTML = '<div class="job-line"><span class="spinner-sm"></span> снимаю обе версии…</div>';
+      try {
+        const { jobId } = await api(`/api/projects/${project.id}/compare`, { method: 'POST', body: {
+          beforeUrl: 'https://sapun.net/ru/services', afterUrl: secUrl(), route: '/ru/services',
+          labelAfter: 'Композиция библиотеки (worktree)',
+        } });
+        pollJob(jobId, mount, (result) => {
+          mount.innerHTML = `<div class="notice notice-ok">Сравнение готово: <a href="${esc(result.compareUrl)}" target="_blank">открыть было / стало ↗</a></div>`;
+        });
+      } catch (err) { mount.innerHTML = `<div class="notice notice-danger">${esc(err.message)}</div>`; }
+    });
+
+    document.querySelector('#sec-approve')?.addEventListener('click', async () => {
+      const mount = document.querySelector('#sec-progress');
+      try {
+        const r = await api(`/api/projects/${project.id}/sections/approve`, { method: 'POST', body: { repoPath: secRepo(), route: '/ru/services' } });
+        mount.innerHTML = `<div class="notice notice-ok">Оформление утверждено владельцем ${esc(r.approved.at.slice(0, 16).replace('T', ' '))}.</div>`;
+      } catch (err) { mount.innerHTML = `<div class="notice notice-danger">${esc(err.message)}</div>`; }
+    });
 
     document.querySelector('#apply-dry')?.addEventListener('click', () => runApply(true));
     document.querySelector('#apply-run')?.addEventListener('click', () => {

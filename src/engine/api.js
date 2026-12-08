@@ -4,6 +4,7 @@ import { runInspector, captureBaselines } from './inspector/run.js';
 import { buildComposition } from './layout/engine.js';
 import { comparePages } from './compare.js';
 import { buildGallery } from './gallery.js';
+import { SLOTS, scanSlots, writePlanValue, readPlan, captureSlot, waitForVariant } from './sections.js';
 import { libraryMeasures, measurePageBlocks, renderPlanCss, writePlanToWorktree } from './apply.js';
 import { listContent } from './layout/render.js';
 import { saveComparison, listComparisons } from './store.js';
@@ -134,7 +135,7 @@ export async function handleEngineApi({ req, res, pathname, searchParams, json, 
 
   /* ---------- project-scoped ---------- */
 
-  const projectMatch = pathname.match(/^\/api\/projects\/([^/]+)\/(site|inspector|baseline|composition|compare|apply)(\/.*)?$/);
+  const projectMatch = pathname.match(/^\/api\/projects\/([^/]+)\/(site|inspector|baseline|composition|compare|apply|sections)(\/.*)?$/);
   if (!projectMatch) return false;
   const project = getProject(projectMatch[1]);
   if (!project) { json(res, 404, { error: 'Проект не найден' }); return true; }
@@ -224,6 +225,74 @@ export async function handleEngineApi({ req, res, pathname, searchParams, json, 
         return { saved: result.saved.length, kind: result.kind };
       });
       json(res, 202, { jobId: job.id });
+      return true;
+    }
+  }
+
+  if (area === 'sections') {
+    if (req.method === 'POST' && rest === '/scan') {
+      const body = await readBody(req);
+      const repo = String(body.repoPath || getClientSite(projectId)?.repoPath || '').trim();
+      const url = String(body.url || '').trim();
+      const route = String(body.route || '/ru/services');
+      if (!url) { json(res, 400, { error: 'Нужен адрес страницы' }); return true; }
+      const job = startJob('sections', async () => {
+        const plan = repo ? (readPlan(repo).pages?.[route] || {}) : {};
+        return scanSlots({ url, route, brand: body.brand || project.brand_id || 'sapun', plan });
+      });
+      json(res, 202, { jobId: job.id });
+      return true;
+    }
+    if (req.method === 'POST' && rest === '/preview') {
+      const body = await readBody(req);
+      const repo = String(body.repoPath || '').trim();
+      const url = String(body.url || '').trim();
+      const route = String(body.route || '/ru/services');
+      const slot = String(body.slot || '');
+      const variant = String(body.variant || '');
+      if (!repo || !url || !SLOTS[slot]) { json(res, 400, { error: 'Нужны worktree, адрес и слот' }); return true; }
+      const job = startJob('sections', async () => {
+        const plan = writePlanValue({ repoPath: repo, route, slot, variant });
+        const ready = await waitForVariant({ url, slot, variant });
+        const shot = await captureSlot({ url, selector: SLOTS[slot].selector, name: `${route.replace(/\W+/g, '_')}-${slot}-${variant}` });
+        return { slot, variant, ready, imageUrl: shot.url, plan: plan.pages?.[route] || {} };
+      });
+      json(res, 202, { jobId: job.id });
+      return true;
+    }
+    if (req.method === 'POST' && rest === '/apply') {
+      const body = await readBody(req);
+      const repo = String(body.repoPath || '').trim();
+      const route = String(body.route || '/ru/services');
+      if (!repo) { json(res, 400, { error: 'Нужен worktree' }); return true; }
+      const plan = readPlan(repo);
+      const page = plan.pages?.[route] || {};
+      if (!Object.keys(page).length) { json(res, 409, { error: 'Сначала выберите композицию хотя бы для одного слота' }); return true; }
+      const { execFileSync } = await import('node:child_process');
+      const text = Object.entries(page).map(([k, v]) => `${k}: ${v}`).join(', ');
+      try {
+        execFileSync('git', ['add', 'src/design-engine.plan.json'], { cwd: repo });
+        execFileSync('git', ['-c', 'user.name=Hermes Agent', '-c', 'user.email=hermes@sapun.net', 'commit', '-m', `Apply library compositions on ${route}: ${text}`], { cwd: repo, stdio: 'pipe' });
+        const sha = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: repo }).toString().trim();
+        json(res, 200, { committed: sha, route, plan: page });
+      } catch (err) {
+        const msg = (err.stdout?.toString() || err.message || '').split('\n')[0];
+        json(res, 409, { error: /nothing to commit/i.test(msg) ? 'План уже применён: изменений нет' : msg });
+      }
+      return true;
+    }
+    if (req.method === 'POST' && rest === '/approve') {
+      const body = await readBody(req);
+      const repo = String(body.repoPath || '').trim();
+      const route = String(body.route || '/ru/services');
+      if (!repo) { json(res, 400, { error: 'Нужен worktree' }); return true; }
+      const plan = readPlan(repo);
+      plan.pages = plan.pages || {};
+      plan.pages[route] = plan.pages[route] || {};
+      plan.approved = plan.approved || {};
+      plan.approved[route] = { by: 'owner', at: new Date().toISOString() };
+      fs.writeFileSync(path.join(repo, 'src', 'design-engine.plan.json'), `${JSON.stringify(plan, null, 2)}\n`);
+      json(res, 200, { approved: plan.approved[route], plan: plan.pages[route] });
       return true;
     }
   }
