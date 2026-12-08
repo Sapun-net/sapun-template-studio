@@ -25,6 +25,48 @@
       },
       "notes": "Две колонки для длинного пояснения: лид на всю ширину, затем два потока текста. Экономит высоту раздела.",
       "html": "<div class=\"container py-5\">\n  <div class=\"row g-4\">\n    <div class=\"col-lg-9\">\n      <h2 class=\"h1 fw-semibold mb-3\">Как проходит разбор процесса</h2>\n      <p class=\"lead text-secondary mb-0\">Мы смотрим на реальную работу, а не на схему из презентации: кто отвечает, что записывает и где повторяет одно и то же.</p>\n    </div>\n  </div>\n  <div class=\"row g-4 mt-1\">\n    <div class=\"col-md-6\">\n      <h3 class=\"h5 fw-semibold\">Что смотрим</h3>\n      <p class=\"text-secondary mb-0\">Каналы обращений, момент передачи задачи, хранение данных клиента и подготовку документов. Всё, что повторяется больше двух раз в неделю.</p>\n    </div>\n    <div class=\"col-md-6\">\n      <h3 class=\"h5 fw-semibold\">Что получаете</h3>\n      <p class=\"text-secondary mb-0\">Список шагов, которые можно автоматизировать, оценку эффекта и понятный следующий шаг. Без внедрения «на всякий случай».</p>\n    </div>\n  </div>\n</div>"
+    },
+    {
+      "id": "ed-text",
+      "title": "Текстовая секция с изображением и подзаголовками",
+      "source": {
+        "collection": "html5up-editorial",
+        "label": "HTML5 UP · Editorial",
+        "url": "https://html5up.net/editorial",
+        "file": "editorial/generic.html",
+        "license": "CC BY 3.0"
+      },
+      "style": "editorial",
+      "notes": "Широкая мера чтения, изображение на всю ширину, разделители между смысловыми блоками. Для длинного объяснения.",
+      "html": "<section>\n  <header class=\"main\">\n    <h1>Что меняется в работе</h1>\n  </header>\n  <span class=\"image main\"><img src=\"/media/professional/assets/process.jpg\" alt=\"Разбор процесса на встрече\" /></span>\n  <p>Автоматизация начинается не с инструмента, а с описания процесса: кто получает запрос, что делает дальше и где теряется время. Пока процесс не описан, любая система только ускоряет беспорядок.</p>\n  <p>Мы разбираем одну повторяющуюся задачу и показываем, какую её часть можно передать системе. Остальное остаётся у команды — вместе с решением и ответственностью.</p>\n  <hr class=\"major\" />\n  <h2>Где обычно теряется время</h2>\n  <p>Заявка приходит в мессенджер, детали остаются в переписке, а следующий шаг держится в голове у менеджера. Через неделю никто не помнит, что обещали клиенту.</p>\n  <p>Система фиксирует заявку, собирает детали и напоминает о следующем шаге. Решение по-прежнему принимает человек.</p>\n</section>"
+    },
+    {
+      "id": "massively-post",
+      "title": "Текстовая секция с надзаголовком и действием",
+      "source": {
+        "collection": "html5up-massively",
+        "label": "HTML5 UP · Massively",
+        "url": "https://html5up.net/massively",
+        "file": "massively/index.html",
+        "license": "CC BY 3.0"
+      },
+      "style": "bold",
+      "notes": "Надзаголовок, крупный заголовок в две строки, лид и изображение под текстом. Одно действие внизу.",
+      "html": "<article class=\"post featured\">\n  <header class=\"major\">\n    <span class=\"date\">Услуги</span>\n    <h2>Рабочая цепочка<br />\n    от заявки до ответа</h2>\n    <p>Разбираем один реальный процесс: как клиент обращается,<br />\n    что происходит дальше и что стоит автоматизировать первым.</p>\n  </header>\n  <a href=\"#\" class=\"image main\"><img src=\"/media/professional/assets/consultation.jpg\" alt=\"Рабочая встреча по процессу\" /></a>\n  <ul class=\"actions special\">\n    <li><a href=\"#\" class=\"button large\">Как это работает</a></li>\n  </ul>\n</article>"
+    },
+    {
+      "id": "mb-features",
+      "title": "Заголовок слева, пояснения справа",
+      "source": {
+        "collection": "startbootstrap-modern-business",
+        "label": "Start Bootstrap · Modern Business",
+        "url": "https://startbootstrap.com/theme/modern-business",
+        "file": "dist/index.html",
+        "license": "MIT"
+      },
+      "style": "corporate",
+      "notes": "Крупный заголовок занимает левую колонку, справа — четыре коротких пояснения с иконками. Широкий контейнер без растянутой строки.",
+      "html": "<section class=\"py-5\">\n  <div class=\"container px-5 my-5\">\n    <div class=\"row gx-5\">\n      <div class=\"col-lg-4 mb-5 mb-lg-0\"><h2 class=\"fw-bolder mb-0\">Что меняется в работе команды</h2></div>\n      <div class=\"col-lg-8\">\n        <div class=\"row gx-5 row-cols-1 row-cols-md-2\">\n          <div class=\"col mb-5 h-100\">\n            <div class=\"feature bg-primary bg-gradient text-white rounded-3 mb-3\"><i class=\"bi bi-collection\"></i></div>\n            <h2 class=\"h5\">Один вход для заявок</h2>\n            <p class=\"mb-0\">Сообщения из разных каналов попадают в одно место с деталями и ответственным.</p>\n          </div>\n          <div class=\"col mb-5 h-100\">\n            <div class=\"feature bg-primary bg-gradient text-white rounded-3 mb-3\"><i class=\"bi bi-building\"></i></div>\n            <h2 class=\"h5\">Черновик документа</h2>\n            <p class=\"mb-0\">Данные заявки превращаются в структуру КП или счёта, менеджер проверяет и отправляет.</p>\n          </div>\n          <div class=\"col mb-5 mb-md-0 h-100\">\n            <div class=\"feature bg-primary bg-gradient text-white rounded-3 mb-3\"><i class=\"bi bi-toggles2\"></i></div>\n            <h2 class=\"h5\">Напоминания о шаге</h2>\n            <p class=\"mb-0\">Следующее действие не держится в голове: система напоминает, человек решает.</p>\n          </div>\n          <div class=\"col h-100\">\n            <div class=\"feature bg-primary bg-gradient text-white rounded-3 mb-3\"><i class=\"bi bi-toggles2\"></i></div>\n            <h2 class=\"h5\">История переписки</h2>\n            <p class=\"mb-0\">Контекст сохраняется: что обещали, когда и чем закончилось.</p>\n          </div>\n        </div>\n      </div>\n    </div>\n  </div>\n</section>"
     }
   ]
 }

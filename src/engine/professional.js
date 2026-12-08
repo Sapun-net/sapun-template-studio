@@ -38,6 +38,15 @@ p,li{text-wrap:pretty}
 .container{max-width:1140px}
 `;
 
+function collections() {
+  return readJson(path.join(PRO, 'collections.json'), { collections: [], styles: [] });
+}
+
+function collectionOf(variant) {
+  const all = collections().collections;
+  return all.find((c) => c.id === (variant.source?.collection || 'bootstrap')) || all[0] || null;
+}
+
 function readJson(file, fallback) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
 }
@@ -50,6 +59,7 @@ function writeJson(file, value) {
 export function listProfessional() {
   const approvals = readJson(path.join(PRO, 'approvals.json'), {});
   const sources = readJson(path.join(PRO, 'sources.json'), []);
+  const meta = collections();
   const categories = [];
   for (const name of ORDER) {
     const file = path.join(PRO, `${name}.json`);
@@ -64,6 +74,9 @@ export function listProfessional() {
         title: v.title,
         notes: v.notes,
         source: v.source,
+        collection: collectionOf(v)?.id || 'bootstrap',
+        collectionName: collectionOf(v)?.name || '',
+        style: v.style || collectionOf(v)?.style || 'minimal',
         decision: approvals[v.id]?.decision || 'pending',
         decidedAt: approvals[v.id]?.at || null,
         shotDesktop: hasShot(v.id, 1440) ? `/media/professional/${v.id}-1440.png` : null,
@@ -71,7 +84,7 @@ export function listProfessional() {
       })),
     });
   }
-  return { categories, sources, order: ORDER };
+  return { categories, sources, order: ORDER, collections: meta.collections, styles: meta.styles };
 }
 
 function hasShot(id, width) {
@@ -92,16 +105,24 @@ function findVariant(id) {
 export function renderProfessionalView(id, { embed = false } = {}) {
   const variant = findVariant(id);
   if (!variant) return null;
-  const css = fs.readFileSync(path.join(PRO, 'assets', 'bootstrap.min.css'), 'utf8');
-  const js = fs.readFileSync(path.join(PRO, 'assets', 'bootstrap.bundle.min.js'), 'utf8');
+  const col = collectionOf(variant);
+  const styles = (col?.css || ['assets/bootstrap.min.css'])
+    .map((rel) => fs.existsSync(path.join(PRO, rel)) ? `<style>${fs.readFileSync(path.join(PRO, rel), 'utf8')}</style>` : '')
+    .join('\n');
+  const fonts = (col?.fonts || []).map((href) => `<link rel="stylesheet" href="${escapeHtml(href)}">`).join('');
+  const brand = col?.id === 'bootstrap' || col?.id === 'startbootstrap-modern-business' ? `<style>${BRAND_CSS}</style>` : '';
+  const html = col?.wrapper === 'html5up'
+    ? `<div id="wrapper"><div id="main"><div class="inner">${variant.html}</div></div></div>`
+    : variant.html;
   return `<!doctype html>
 <html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(variant.title)} — ${escapeHtml(variant.categoryTitle)}</title>
-<style>${css}</style><style>${BRAND_CSS}</style>
-</head><body class="${embed ? 'bg-white' : ''}">
-${variant.html}
-${embed ? '' : `<script>${js}</script>`}
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+${fonts}
+${styles}${brand}
+</head><body class="${escapeHtml(col?.bodyClass || '')}">
+${html}
 </body></html>`;
 }
 
@@ -176,6 +197,14 @@ export function addProfessionalSource({ url, label, license, category, note }) {
   });
   writeJson(file, sources);
   return sources[sources.length - 1];
+}
+
+export function professionalAsset(rel) {
+  const safe = path.normalize(rel).replace(/^(\.\.(\/|\\|$))+/, '');
+  const file = path.join(PRO, 'assets', safe);
+  if (!file.startsWith(path.join(PRO, 'assets'))) return null;
+  if (!fs.existsSync(file) || !fs.statSync(file).isFile()) return null;
+  return file;
 }
 
 export function professionalIds() {

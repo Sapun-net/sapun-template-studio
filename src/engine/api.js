@@ -9,7 +9,7 @@ import { libraryMeasures, measurePageBlocks, renderPlanCss, writePlanToWorktree 
 import { listContent } from './layout/render.js';
 import { saveComparison, listComparisons } from './store.js';
 import { syncBrandLibrary, approveItem, verifyLibrary, ensureBrandShareLocked } from './library.js';
-import { listProfessional, renderProfessionalView, renderCompare, decideProfessional, addProfessionalSource } from './professional.js';
+import { listProfessional, renderProfessionalView, renderCompare, decideProfessional, addProfessionalSource, professionalAsset } from './professional.js';
 import { loadBrand, loadPattern, renderSection, buildDocument } from './layout/render.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -109,6 +109,16 @@ export async function handleEngineApi({ req, res, pathname, searchParams, json, 
 
   if (pathname === '/api/engine/professional' && req.method === 'GET') {
     json(res, 200, listProfessional());
+    return true;
+  }
+
+  const assetMatch = pathname.match(/^\/api\/engine\/professional\/asset\/(.+)$/);
+  if (assetMatch && req.method === 'GET') {
+    const file = professionalAsset(decodeURIComponent(assetMatch[1]));
+    if (!file) { json(res, 404, { error: 'Файл не найден' }); return true; }
+    const type = ({ '.woff2': 'font/woff2', '.woff': 'font/woff', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' })[path.extname(file).toLowerCase()] || 'application/octet-stream';
+    res.writeHead(200, { 'content-type': type, 'cache-control': 'public, max-age=86400' });
+    fs.createReadStream(file).pipe(res);
     return true;
   }
 

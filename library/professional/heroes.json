@@ -25,6 +25,48 @@
       },
       "notes": "Один смысловой центр: бейдж, крупный заголовок, лид по центру и действия. Подходит, когда визуального материала нет.",
       "html": "<div class=\"container col-xxl-8 px-4 py-5 text-center\">\n  <div class=\"py-5\">\n    <span class=\"badge rounded-pill text-bg-light border mb-3\">SAPUN · автоматизация</span>\n    <h1 class=\"display-4 fw-semibold lh-1 mb-3 mx-auto\" style=\"max-width:18ch\">Порядок вместо ручной работы</h1>\n    <p class=\"lead text-secondary mx-auto mb-4\" style=\"max-width:62ch\">Заявки, коммерческие предложения и напоминания в одной цепочке. Черновик готовит система, решение принимает человек.</p>\n    <div class=\"d-flex gap-2 justify-content-center flex-wrap\">\n      <a href=\"#\" class=\"btn btn-dark btn-lg px-4\">Обсудить задачу</a>\n      <a href=\"#\" class=\"btn btn-outline-secondary btn-lg px-4\">Как это работает</a>\n    </div>\n  </div>\n</div>"
+    },
+    {
+      "id": "ed-banner",
+      "title": "Редакционный первый экран: текст и портретное изображение",
+      "source": {
+        "collection": "html5up-editorial",
+        "label": "HTML5 UP · Editorial",
+        "url": "https://html5up.net/editorial",
+        "file": "editorial/index.html",
+        "license": "CC BY 3.0"
+      },
+      "style": "editorial",
+      "notes": "Широкая колонка текста слева, крупное изображение справа во всю высоту блока. Крупный серифный заголовок, короткий лид, одна кнопка.",
+      "html": "<section id=\"banner\">\n  <div class=\"content\">\n    <header>\n      <h1>Автоматизация начинается<br />\n      с процесса, а не с инструмента</h1>\n      <p>Порядок вместо ручной работы</p>\n    </header>\n    <p>Разбираем одну повторяющуюся задачу и показываем, какую её часть можно передать системе. Черновик готовит система, решение принимает человек.</p>\n    <ul class=\"actions\">\n      <li><a href=\"#\" class=\"button big\">Обсудить задачу</a></li>\n    </ul>\n  </div>\n  <span class=\"image object\">\n    <img src=\"/media/professional/assets/hero-room.jpg\" alt=\"Операционный зал: рабочие места с мониторами\" />\n  </span>\n</section>"
+    },
+    {
+      "id": "mb-masthead",
+      "title": "Тёмный первый экран с изображением справа",
+      "source": {
+        "collection": "startbootstrap-modern-business",
+        "label": "Start Bootstrap · Modern Business",
+        "url": "https://startbootstrap.com/theme/modern-business",
+        "file": "dist/index.html",
+        "license": "MIT"
+      },
+      "style": "corporate",
+      "notes": "Тёмная полоса, крупный заголовок, лид, два действия и изображение справа. Изображение скрыто на узких экранах, текст центрируется.",
+      "html": "<header class=\"bg-dark py-5\">\n  <div class=\"container px-5\">\n    <div class=\"row gx-5 align-items-center justify-content-center\">\n      <div class=\"col-lg-8 col-xl-7 col-xxl-6\">\n        <div class=\"my-5 text-center text-xl-start\">\n          <h1 class=\"display-5 fw-bolder text-white mb-2\">Автоматизируем заявки, КП и работу с клиентами</h1>\n          <p class=\"lead fw-normal text-white-50 mb-4\">От первого сообщения до следующего шага: одна цепочка, понятная команде и клиенту.</p>\n          <div class=\"d-grid gap-3 d-sm-flex justify-content-sm-center justify-content-xl-start\">\n            <a class=\"btn btn-primary btn-lg px-4 me-sm-3\" href=\"#\">Рассказать о задаче</a>\n            <a class=\"btn btn-outline-light btn-lg px-4\" href=\"#\">Посмотреть услуги</a>\n          </div>\n        </div>\n      </div>\n      <div class=\"col-xl-5 col-xxl-6 d-none d-xl-block text-center\"><img class=\"img-fluid rounded-3 my-5\" src=\"/media/professional/assets/showcase-kit.jpg\" alt=\"Презентация продукта SAPUN\" /></div>\n    </div>\n  </div>\n</header>"
+    },
+    {
+      "id": "massively-intro",
+      "title": "Крупный заголовок на всю ширину",
+      "source": {
+        "collection": "html5up-massively",
+        "label": "HTML5 UP · Massively",
+        "url": "https://html5up.net/massively",
+        "file": "massively/index.html",
+        "license": "CC BY 3.0"
+      },
+      "style": "bold",
+      "notes": "Заголовок в две строки крупным кеглем, лид под ним и одна кнопка-действие. Без изображения: весь вес на типографике.",
+      "html": "<div id=\"intro\">\n  <h1>Порядок<br />\n  вместо ручной работы</h1>\n  <p>Заявки, коммерческие предложения и напоминания в одной цепочке.<br />\n  Черновик готовит система, решение принимает человек.</p>\n  <ul class=\"actions\">\n    <li><a href=\"#\" class=\"button icon solid solo fa-arrow-down scrolly\">Смотреть услуги</a></li>\n  </ul>\n</div>"
     }
   ]
 }

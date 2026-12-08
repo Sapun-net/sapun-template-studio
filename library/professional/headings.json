@@ -25,6 +25,34 @@
       },
       "notes": "Редакционная шапка: заголовок занимает левую колонку, пояснение — правую. Держит широкий контейнер без растянутой строки.",
       "html": "<div class=\"container py-5\">\n  <div class=\"row g-4 align-items-start\">\n    <div class=\"col-lg-5\">\n      <p class=\"text-uppercase text-secondary fw-semibold small mb-2\" style=\"letter-spacing:.08em\">Услуги</p>\n      <h2 class=\"display-6 fw-semibold lh-sm mb-0\">Начните с задачи, а не с технологии.</h2>\n    </div>\n    <div class=\"col-lg-6 offset-lg-1\">\n      <p class=\"lead text-secondary mb-0\">Найдите задачу, которая отнимает время сейчас. Для каждой услуги показаны рабочая цепочка, практический результат и решения, которые остаются за человеком.</p>\n    </div>\n  </div>\n</div>"
+    },
+    {
+      "id": "ed-major",
+      "title": "Заголовок с линией и лид под ним",
+      "source": {
+        "collection": "html5up-editorial",
+        "label": "HTML5 UP · Editorial",
+        "url": "https://html5up.net/editorial",
+        "file": "editorial/index.html",
+        "license": "CC BY 3.0"
+      },
+      "style": "editorial",
+      "notes": "Классическая редакционная шапка: заголовок, подчёркнутый линией, и пояснение ограниченной ширины. Держит узкую меру чтения.",
+      "html": "<section>\n  <header class=\"major\">\n    <h2>Три этапа вместо длинной инструкции</h2>\n  </header>\n  <p>Сначала разбираем процесс, затем показываем, где теряется время, и только потом предлагаем автоматизацию. Каждый этап заканчивается понятным результатом.</p>\n</section>"
+    },
+    {
+      "id": "mb-heading",
+      "title": "Центрированный заголовок с лидом",
+      "source": {
+        "collection": "startbootstrap-modern-business",
+        "label": "Start Bootstrap · Modern Business",
+        "url": "https://startbootstrap.com/theme/modern-business",
+        "file": "dist/pricing.html",
+        "license": "MIT"
+      },
+      "style": "corporate",
+      "notes": "Центрированная шапка раздела: крупный заголовок и лид под ним. Простая иерархия без украшений.",
+      "html": "<section class=\"py-5\">\n  <div class=\"container px-5 my-5\">\n    <div class=\"text-center mb-5\">\n      <h1 class=\"fw-bolder\">Как проходит работа</h1>\n      <p class=\"lead fw-normal text-muted mb-0\">От первой встречи до запуска — с понятным результатом на каждом шаге</p>\n    </div>\n  </div>\n</section>"
     }
   ]
 }

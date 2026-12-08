@@ -1,0 +1,79 @@
+{
+  "collections": [
+    {
+      "id": "bootstrap",
+      "name": "Bootstrap 5.3",
+      "url": "https://getbootstrap.com/docs/5.3/examples/",
+      "license": "MIT",
+      "style": "minimal",
+      "css": [
+        "assets/bootstrap.min.css"
+      ],
+      "fonts": [],
+      "wrapper": null,
+      "bodyClass": ""
+    },
+    {
+      "id": "html5up-editorial",
+      "name": "HTML5 UP · Editorial",
+      "url": "https://html5up.net/editorial",
+      "license": "CC BY 3.0",
+      "style": "editorial",
+      "css": [
+        "assets/html5up-editorial.css"
+      ],
+      "fonts": [
+        "https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;600;800&family=Roboto+Slab:wght@300;400;700&display=swap"
+      ],
+      "wrapper": "html5up",
+      "bodyClass": "is-preload"
+    },
+    {
+      "id": "html5up-massively",
+      "name": "HTML5 UP · Massively",
+      "url": "https://html5up.net/massively",
+      "license": "CC BY 3.0",
+      "style": "bold",
+      "css": [
+        "assets/html5up-massively.css"
+      ],
+      "fonts": [
+        "https://fonts.googleapis.com/css2?family=Merriweather:ital,wght@0,300;0,400;0,700;1,300&family=Source+Sans+Pro:wght@300;400;600&display=swap"
+      ],
+      "wrapper": "html5up",
+      "bodyClass": "is-preload"
+    },
+    {
+      "id": "startbootstrap-modern-business",
+      "name": "Start Bootstrap · Modern Business",
+      "url": "https://startbootstrap.com/theme/modern-business",
+      "license": "MIT",
+      "style": "corporate",
+      "css": [
+        "assets/startbootstrap-modern-business.css",
+        "assets/bootstrap-icons.css"
+      ],
+      "fonts": [],
+      "wrapper": null,
+      "bodyClass": ""
+    }
+  ],
+  "styles": [
+    {
+      "id": "editorial",
+      "name": "Редакционный"
+    },
+    {
+      "id": "corporate",
+      "name": "Корпоративный"
+    },
+    {
+      "id": "minimal",
+      "name": "Минимальный"
+    },
+    {
+      "id": "bold",
+      "name": "Контрастный"
+    }
+  ]
+}

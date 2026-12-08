@@ -283,7 +283,7 @@ export function createEngine(ui) {
 
   function proCard(v, catTitle) {
     const shot = v.shotDesktop || v.shotMobile;
-    return `<article class="pro-card" data-cat="${esc(v.category || '')}" data-id="${esc(v.id)}">
+    return `<article class="pro-card" data-cat="${esc(v.category || '')}" data-source="${esc(v.collection || '')}" data-style="${esc(v.style || '')}" data-id="${esc(v.id)}">
       <div class="pro-shot">
         <a href="/api/engine/professional/${esc(v.id)}/view" target="_blank" rel="noopener" title="Открыть в полном размере">
           ${shot ? `<img src="${esc(shot)}" alt="${esc(v.title)}" loading="lazy" data-1440="${esc(v.shotDesktop || '')}" data-390="${esc(v.shotMobile || '')}">` : '<div class="pro-shot-empty">снимок ещё не снят</div>'}
@@ -294,7 +294,7 @@ export function createEngine(ui) {
         </div>
       </div>
       <div class="pro-body">
-        <div class="pro-top"><span class="pro-cat">${esc(catTitle)}</span>${proStatusBadge(v.decision)}</div>
+        <div class="pro-top"><span class="pro-cat">${esc(v.collectionName || catTitle)}</span>${proStatusBadge(v.decision)}</div>
         <h4 class="pro-title">${esc(v.title)}</h4>
         <p class="pro-notes">${esc(v.notes || '')}</p>
         <a class="pro-src" href="${esc(v.source?.url || '#')}" target="_blank" rel="noopener">${esc(v.source?.label || 'источник')} · ${esc(v.source?.license || '')} ↗</a>
@@ -313,6 +313,12 @@ export function createEngine(ui) {
     const total = cats.reduce((n, c) => n + c.variants.length, 0);
     const chips = [`<button class="chip is-active" data-cat="all">Все <span class="pro-chip-count">${total}</span></button>`]
       .concat(cats.map((c) => `<button class="chip" data-cat="${esc(c.category)}">${esc(c.title)} <span class="pro-chip-count">${c.variants.length}</span></button>`)).join('');
+    const cols = pro.collections || [];
+    const srcChips = [`<button class="chip is-active" data-source="all">Все источники</button>`]
+      .concat(cols.map((c) => `<button class="chip" data-source="${esc(c.id)}">${esc(c.name)} <span class="pro-chip-count">${cats.reduce((n, cat) => n + cat.variants.filter((v) => v.collection === c.id).length, 0)}</span></button>`)).join('');
+    const styleNames = { editorial: 'Редакционный', corporate: 'Корпоративный', minimal: 'Минимальный', bold: 'Контрастный' };
+    const stChips = [`<button class="chip is-active" data-style="all">Любой стиль</button>`]
+      .concat((pro.styles || []).map((st) => `<button class="chip" data-style="${esc(st.id)}">${esc(styleNames[st.id] || st.name)}</button>`)).join('');
     const cards = cats.map((c) => c.variants.map((v) => proCard({ ...v, category: c.category }, c.title)).join('')).join('');
     const sources = (pro.sources || []).map((s) => `<li><a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.label)}</a> · ${esc(s.license)}${s.category ? ` · ${esc(s.category)}` : ''}</li>`).join('');
     return `<section class="panel" id="pro-gallery">
@@ -324,7 +330,9 @@ export function createEngine(ui) {
         </div>
         <button class="btn btn-ghost btn-sm" id="pro-add-toggle">Добавить источник</button>
       </div>
-      <div class="chip-row" id="pro-filters" style="padding:12px 18px;border-bottom:1px solid var(--line)">${chips}</div>
+      <div class="chip-row" id="pro-filters" style="padding:12px 18px 6px;border-bottom:1px solid transparent">${chips}</div>
+      <div class="pro-filter-row"><span class="pro-filter-label">Источник</span><div class="chip-row" id="pro-sources">${srcChips}</div></div>
+      <div class="pro-filter-row"><span class="pro-filter-label">Стиль</span><div class="chip-row" id="pro-styles">${stChips}</div></div>
       <form id="pro-add" class="pro-add" hidden>
         <label>Адрес источника<input name="url" type="url" placeholder="https://…" required></label>
         <label>Название<input name="label" type="text" placeholder="Например, Tailwind UI · Pricing" required></label>
@@ -351,13 +359,26 @@ export function createEngine(ui) {
     const grid = document.querySelector('#pro-grid');
     if (!grid) return;
 
-    document.querySelectorAll('#pro-filters .chip').forEach((chip) => chip.addEventListener('click', () => {
-      document.querySelectorAll('#pro-filters .chip').forEach((c) => c.classList.toggle('is-active', c === chip));
-      const cat = chip.dataset.cat;
+    S.proFilter = S.proFilter || { cat: 'all', source: 'all', style: 'all' };
+    const applyFilters = () => {
       grid.querySelectorAll('.pro-card').forEach((card) => {
-        card.style.display = cat === 'all' || card.dataset.cat === cat ? '' : 'none';
+        const ok = (S.proFilter.cat === 'all' || card.dataset.cat === S.proFilter.cat)
+          && (S.proFilter.source === 'all' || card.dataset.source === S.proFilter.source)
+          && (S.proFilter.style === 'all' || card.dataset.style === S.proFilter.style);
+        card.style.display = ok ? '' : 'none';
       });
-    }));
+    };
+    const wireGroup = (sel, key, attr) => {
+      document.querySelectorAll(`${sel} .chip`).forEach((chip) => chip.addEventListener('click', () => {
+        document.querySelectorAll(`${sel} .chip`).forEach((c) => c.classList.toggle('is-active', c === chip));
+        S.proFilter[key] = chip.dataset[attr];
+        applyFilters();
+      }));
+    };
+    wireGroup('#pro-filters', 'cat', 'cat');
+    wireGroup('#pro-sources', 'source', 'source');
+    wireGroup('#pro-styles', 'style', 'style');
+    applyFilters();
 
     document.querySelector('#pro-add-toggle')?.addEventListener('click', () => {
       const form = document.querySelector('#pro-add');

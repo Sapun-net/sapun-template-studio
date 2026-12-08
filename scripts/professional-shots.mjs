@@ -18,9 +18,18 @@ for (const id of ids) {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
     await page.goto(`${BASE}/api/engine/professional/${id}/view`, { waitUntil: 'networkidle' });
     await page.waitForTimeout(200);
-    // Tight crop: the viewport is resized to the content so the shot has no dead space below.
-    const height = await page.evaluate(() => Math.ceil(document.body.getBoundingClientRect().height));
-    await page.setViewportSize({ width, height: Math.max(240, Math.min(height, 4000)) });
+    // Tight crop: measure the real content box so tall bodies with min-height do
+    // not leave dead space under the composition.
+    const height = await page.evaluate(() => {
+      let bottom = 0;
+      for (const el of document.body.querySelectorAll('*')) {
+        const r = el.getBoundingClientRect();
+        if (r.height > 0 && r.width > 0) bottom = Math.max(bottom, r.bottom + window.scrollY);
+      }
+      return Math.ceil(Math.max(bottom, document.body.scrollHeight ? 240 : 240));
+    });
+    const h = Math.max(240, Math.min(height + 8, 4000));
+    await page.setViewportSize({ width, height: h });
     await page.waitForTimeout(150);
     await page.screenshot({ path: path.join(OUT, `${id}-${width}.png`) });
   }

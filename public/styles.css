@@ -748,3 +748,7 @@ body.viewer-open { overflow: hidden; }
 .pro-shot-tabs button:disabled { opacity: .35; cursor: default; }
 .pro-shot a { display: block; height: 100%; }
 .pro-compare .btn:disabled { opacity: .45; cursor: not-allowed; }
+.pro-filter-row { display: flex; gap: 10px; align-items: baseline; padding: 4px 18px 10px; border-bottom: 0; }
+.pro-filter-row:last-of-type { border-bottom: 1px solid var(--line); padding-bottom: 12px; }
+.pro-filter-label { font-family: var(--mono); font-size: 9.5px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); min-width: 64px; }
+.pro-filter-row .chip-row { flex: 1; }
