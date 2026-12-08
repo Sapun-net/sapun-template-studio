@@ -71,6 +71,16 @@ export function scanAppSlots(appDir) {
   return slots;
 }
 
+// Специальные символы не должны ломать JSX/JS: текст экранируется по контексту слота.
+function escapeForSlot(kind, value) {
+  if (kind === 'jsx-text') return `{${JSON.stringify(value)}}`;
+  if (kind.startsWith('attr:')) {
+    return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+  if (kind.startsWith('object:')) return JSON.stringify(value);
+  return value;
+}
+
 export function applyAppSlots(srcDir, destDir, slots, content) {
   // Копируем исходники без node_modules и артефактов сборки.
   fs.mkdirSync(destDir, { recursive: true });
@@ -96,8 +106,9 @@ export function applyAppSlots(srcDir, destDir, slots, content) {
     for (const slot of list.sort((a, b) => b.start - a.start)) {
       const current = text.slice(slot.start, slot.end);
       if (current.trim() !== slot.text.trim()) continue;  // файл изменился — слот не применяем
-      text = text.slice(0, slot.start) + slot.value + text.slice(slot.end);
-      applied.push({ id: slot.id, file: slot.file, kind: slot.kind, was: slot.text, now: slot.value });
+      const escaped = escapeForSlot(slot.kind, slot.value);
+      text = text.slice(0, slot.start) + escaped + text.slice(slot.end);
+      applied.push({ id: slot.id, file: slot.file, kind: slot.kind, was: slot.text, now: slot.value, written: escaped });
     }
     fs.writeFileSync(file, text);
   }

@@ -636,8 +636,10 @@ function applySlots(html, content) {
     if (slot.hasChildren) {
       const nodes = slot.ownTextNodes.toArray();
       if (nodes.length) {
-        $(nodes[0]).replaceWith(value.trim());
-        nodes.slice(1).forEach((n) => $(n).remove());
+        // Меняем данные текстового узла напрямую: cheerio не должен разбирать
+        // подставленную строку как HTML.
+        nodes[0].data = value.trim();
+        nodes.slice(1).forEach((n) => { n.data = ''; });
       }
     } else {
       slot.node.text(value.trim());

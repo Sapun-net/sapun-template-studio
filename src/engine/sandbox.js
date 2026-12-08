@@ -144,13 +144,13 @@ export async function buildInSandbox(id, appDir) {
   if (sync.code !== 0) throw new Error(`Копирование исходников: ${sync.out.slice(-300)}`);
 
   const steps = [];
-  const install = await docker(['run', '--rm', ...sandboxFlags(['-v', `${volume}:/app`, '-w', '/app', '--memory', '3g']),
+  const install = await docker(['run', '--rm', ...buildFlags(['-v', `${volume}:/app`, '-w', '/app', '--memory', '3g']),
     IMAGE, 'sh', '-lc', 'rm -rf node_modules .next && npm install --no-audit --no-fund']);
   steps.push({ step: 'install', code: install.code, tail: install.out.trim().split('\n').slice(-3).join(' | ').slice(0, 400) });
   if (install.code !== 0) throw new Error(`npm install в песочнице: ${install.out.trim().split('\n').slice(-3).join(' | ').slice(0, 400)}`);
 
   if (info.hasBuild) {
-    const build = await docker(['run', '--rm', ...sandboxFlags(['-v', `${volume}:/app`, '-w', '/app', '--memory', '3g']),
+    const build = await docker(['run', '--rm', ...buildFlags(['-v', `${volume}:/app`, '-w', '/app', '--memory', '3g']),
       IMAGE, 'npm', 'run', 'build']);
     steps.push({ step: 'build', code: build.code, tail: build.out.trim().split('\n').slice(-3).join(' | ').slice(0, 400) });
     if (build.code !== 0) throw new Error(`сборка в песочнице: ${build.out.trim().split('\n').slice(-3).join(' | ').slice(0, 400)}`);
@@ -169,7 +169,7 @@ export function cloneVolume(from, to) {
 }
 
 export async function buildInVolume(volume) {
-  const build = await docker(['run', '--rm', ...sandboxFlags(['-v', `${volume}:/app`, '-w', '/app', '--memory', '3g']),
+  const build = await docker(['run', '--rm', ...buildFlags(['-v', `${volume}:/app`, '-w', '/app', '--memory', '3g']),
     IMAGE, 'npm', 'run', 'build']);
   if (build.code !== 0) throw new Error(`пересборка в песочнице: ${build.out.trim().split('\n').slice(-3).join(' | ').slice(0, 400)}`);
   return { ok: true };
@@ -179,13 +179,75 @@ export async function rebuildInVolume(volume, srcDir, { hasBuild = true } = {}) 
   const sync = await syncToVolume(volume, srcDir, { keepModules: true });
   if (sync.code !== 0) throw new Error(`Копирование изменённых исходников: ${sync.out.slice(-300)}`);
   if (!hasBuild) return { ok: true };
-  const build = await docker(['run', '--rm', ...sandboxFlags(['-v', `${volume}:/app`, '-w', '/app', '--memory', '3g']),
+  const build = await docker(['run', '--rm', ...buildFlags(['-v', `${volume}:/app`, '-w', '/app', '--memory', '3g']),
     IMAGE, 'npm', 'run', 'build']);
   if (build.code !== 0) throw new Error(`пересборка в песочнице: ${build.out.trim().split('\n').slice(-3).join(' | ').slice(0, 400)}`);
   return { ok: true };
 }
 
 const SANDBOX_NET = 'de-sandbox';
+
+/* Разрешённые хосты для установки зависимостей. Всё остальное прокси
+   отклоняет, а прямой выход у контейнера отсутствует (внутренняя сеть). */
+const ALLOWED_HOSTS = [
+  'registry.npmjs.org',
+  'registry.yarnpkg.com',
+  'github.com',
+  'codeload.github.com',
+  'objects.githubusercontent.com',
+  'raw.githubusercontent.com',
+];
+
+function proxyScript() {
+  return `const http=require('http'),net=require('net');
+const ALLOW=${JSON.stringify(ALLOWED_HOSTS)};
+const deny=(s)=>{try{s.end('HTTP/1.1 403 Forbidden\\r\\n\\r\\n')}catch(e){}};
+const srv=http.createServer((req,res)=>{
+  let u; try{u=new URL(req.url)}catch(e){res.statusCode=400;return res.end('bad request')}
+  if(!ALLOW.includes(u.hostname)){res.statusCode=403;return res.end('blocked by sandbox proxy')}
+  const p=http.request({host:u.hostname,port:u.port||80,path:u.pathname+u.search,method:req.method,headers:req.headers},(r)=>{res.writeHead(r.statusCode,r.headers);r.pipe(res)});
+  req.pipe(p);p.on('error',()=>{res.statusCode=502;res.end('upstream error')});
+});
+srv.on('connect',(req,socket,head)=>{
+  const [h,port]=String(req.url).split(':');
+  if(!ALLOW.includes(h)) return deny(socket);
+  const up=net.connect(Number(port)||443,h,()=>{socket.write('HTTP/1.1 200 Connection Established\\r\\n\\r\\n');up.write(head);up.pipe(socket);socket.pipe(up)});
+  up.on('error',()=>deny(socket));
+});
+srv.listen(3128,'0.0.0.0');`;
+}
+
+function proxyRunning() {
+  try {
+    const out = execFileSync(DOCKER, ['ps', '--filter', 'name=^de-proxy$', '--format', '{{.Names}}'], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+    return out === 'de-proxy';
+  } catch { return false; }
+}
+
+export function ensureProxy() {
+  ensureNetwork();
+  if (proxyRunning()) return;
+  try { execFileSync(DOCKER, ['rm', '-f', 'de-proxy'], { stdio: 'ignore' }); } catch { /* нет контейнера */ }
+  execFileSync(DOCKER, ['run', '-d', '--name', 'de-proxy', '--restart', 'unless-stopped', '--user', '0:0', '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', IMAGE, 'node', '-e', proxyScript()], { stdio: 'ignore' });
+  try { execFileSync(DOCKER, ['network', 'connect', SANDBOX_NET, 'de-proxy'], { stdio: 'ignore' }); } catch { /* уже подключён */ }
+}
+
+const PROXY_ENV = [
+  '-e', 'HTTP_PROXY=http://de-proxy:3128',
+  '-e', 'HTTPS_PROXY=http://de-proxy:3128',
+  '-e', 'http_proxy=http://de-proxy:3128',
+  '-e', 'https_proxy=http://de-proxy:3128',
+  '-e', 'NO_PROXY=',
+  '-e', 'npm_config_registry=http://registry.npmjs.org/',
+];
+
+// Сборка и установка идут только через прокси с белым списком хостов.
+function buildFlags(extra = []) {
+  ensureProxy();
+  return sandboxFlags(['--network', SANDBOX_NET, ...PROXY_ENV, ...extra]);
+}
+
+
 
 function ensureNetwork() {
   try { execFileSync(DOCKER, ['network', 'inspect', SANDBOX_NET], { stdio: 'ignore' }); }
