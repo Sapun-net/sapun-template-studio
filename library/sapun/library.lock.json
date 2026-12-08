@@ -1,0 +1,63 @@
+{
+  "brand": "sapun",
+  "items": {
+    "section/card-grid": {
+      "version": 1,
+      "hash": "72f8539a51efd9924f3474a865da3e5d509d524e5b472dc309296ef62ca573cd",
+      "approvedAt": "2026-12-08T07:28:48.432Z",
+      "files": {
+        "section.css": "25f84f1f9c969d0adbe735476339d5af40a9e824ae5aca327e769f17c49d1e21",
+        "section.html": "5e81563014349838ac5214a1323de40e1d52233d17b009f499c88ce67bf6817a",
+        "section.json": "28fd76c5b2d1d85f16a97a68f98a987fcad18757e6f93183f03f940c570882fe"
+      }
+    },
+    "section/hero-text": {
+      "version": 1,
+      "hash": "4f402d70ed2eca336f096b3882a2422588095281b34c362aee7adba9d1e4d2e4",
+      "approvedAt": "2026-12-08T07:28:49.895Z",
+      "files": {
+        "section.css": "2dfae01d7a7937255150126a0777f19eb120234a2a2491ab23a74cfce6f2844b",
+        "section.html": "e436914acd732a8d3f555e5eb67d2ee20e9e0dbeaa502c2f2eca5bb24dccd8fb",
+        "section.json": "47e68c09c43b819a0760f4c150afb59372b66b53d116d32f5183ce47bb20f00a"
+      }
+    },
+    "section/text-block": {
+      "version": 1,
+      "hash": "814700440afe20f4ecad79c8685988adfa87b2d84a0a789e64775680e7a8db5d",
+      "approvedAt": "2026-12-08T07:28:51.380Z",
+      "files": {
+        "section.css": "73e6627648a3463319b90eda2befad225369e277c171ff8ca82507148b1f3f5c",
+        "section.html": "e2d578cd59900d7e4a4504a2d80e848f0a6f682a12268b77928b1f3aa02e7bb2",
+        "section.json": "ff7699e01aa519a2c28f6fde3ada019f3fab405b64612ccdd5f22ff7dfd84006"
+      }
+    },
+    "section/text-media-split": {
+      "version": 1,
+      "hash": "eac09e582a1f2377b13c73ea780490c1be738cd452d0d5ff991bda3b1c91783e",
+      "approvedAt": "2026-12-08T07:28:52.831Z",
+      "files": {
+        "section.css": "63941df00c7af4306f6b8dc2a5fcb4dd2b224f2b62911d409aea4d65da3ad3dc",
+        "section.html": "98d09414eb493b6bf5bc6e5bf5c7940e17ff7af4a4261a815e107f1980531916",
+        "section.json": "24ce685ab738841c7ebb719849757f3651d34cb4c98e801b266a149ad3962768"
+      }
+    }
+  },
+  "updatedAt": "2026-12-08T07:28:52.831Z",
+  "shared": {
+    "files": {
+      "brand.json": "00c9858729ee87a0dc7e6d2c63d0d171f21e8b29ceaea5c11f2811d9dd035ef3",
+      "base.css": "6ca0bf24c16aa05868d955ae8dec05d8b715ec7cc2d3fa5d113283ac58e9e80f",
+      "sections/card-grid/section.css": "25f84f1f9c969d0adbe735476339d5af40a9e824ae5aca327e769f17c49d1e21",
+      "sections/hero-text/section.css": "2dfae01d7a7937255150126a0777f19eb120234a2a2491ab23a74cfce6f2844b",
+      "sections/text-block/section.css": "73e6627648a3463319b90eda2befad225369e277c171ff8ca82507148b1f3f5c",
+      "sections/text-media-split/section.css": "63941df00c7af4306f6b8dc2a5fcb4dd2b224f2b62911d409aea4d65da3ad3dc"
+    },
+    "stack": {
+      "playwright": "^1.57.0",
+      "axe": "^4.14.1",
+      "pngjs": "^7.0.0",
+      "browser": "chrome (system, channel=chrome)"
+    },
+    "recordedAt": "2026-12-08T07:28:46.763Z"
+  }
+}

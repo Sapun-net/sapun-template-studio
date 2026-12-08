@@ -99,6 +99,16 @@ export function createEngine(ui) {
         </div>
         <div id="run-progress" style="margin-top:12px"></div>
       </section>` : ''}
+      ${site ? `<section class="panel panel-pad" style="margin-top:16px">
+        <div class="kicker muted">Сравнение исходной и исправленной страницы</div>
+        <p class="muted" style="margin:6px 0 10px">Оба адреса снимаются в одном браузере на 1440 и 390. Слева production, справа изолированная сборка worktree.</p>
+        <div class="grid-2">
+          <label>Исходная страница<input class="input" id="cmp-before" value="${esc(site.baseUrl + '/ru/services')}"></label>
+          <label>Исправленная страница (worktree)<input class="input" id="cmp-after" placeholder="http://127.0.0.1:3105/ru/services"></label>
+        </div>
+        <div class="row-gap" style="margin-top:12px"><button class="btn btn-ghost" id="cmp-run">Сравнить desktop и mobile</button></div>
+        <div id="cmp-progress" style="margin-top:10px"></div>
+      </section>` : ''}
       <div id="audit-view" style="margin-top:18px"></div>
       <div id="audit-list" style="margin-top:22px"></div>
     `);
@@ -135,6 +145,28 @@ export function createEngine(ui) {
       try {
         const { jobId, auditId } = await api(`/api/projects/${project.id}/inspector/run`, { method: 'POST', body: { routes, widths, locales: [locale], brand: 'sapun' } });
         pollJob(jobId, mount, () => { toast('Аудит готов'); loadAudit(project, auditId); });
+      } catch (err) { mount.innerHTML = `<div class="notice notice-danger">${esc(err.message)}</div>`; }
+    });
+
+    api(`/api/projects/${project.id}/compare`).then(({ comparisons }) => {
+      const latest = comparisons?.[0];
+      if (!latest) return;
+      const mount = document.querySelector('#cmp-progress');
+      if (!mount) return;
+      mount.innerHTML = `<div class="notice notice-ok">Последнее сравнение: <a href="${esc(latest.compare_url)}" target="_blank">открыть было / стало ↗</a> <span class="muted">${esc(latest.route)} · ${esc(fmtDate(latest.created_at))}</span></div>`;
+    }).catch(() => {});
+
+    document.querySelector('#cmp-run')?.addEventListener('click', async () => {
+      const mount = document.querySelector('#cmp-progress');
+      const before = document.querySelector('#cmp-before').value.trim();
+      const after = document.querySelector('#cmp-after').value.trim();
+      if (!after) { toast('Укажите адрес исправленной страницы', true); return; }
+      mount.innerHTML = '<div class="job-line"><span class="spinner-sm"></span> снимаю обе версии…</div>';
+      try {
+        const { jobId } = await api(`/api/projects/${project.id}/compare`, { method: 'POST', body: { beforeUrl: before, afterUrl: after, locale: 'ru', route: '/ru/services' } });
+        pollJob(jobId, mount, (result) => {
+          mount.innerHTML = `<div class="notice notice-ok">Сравнение готово: <a href="${esc(result.compareUrl)}" target="_blank">открыть было / стало ↗</a>${result.errors?.length ? ` <span class="muted">(${esc(result.errors.join('; '))})</span>` : ''}</div>`;
+        });
       } catch (err) { mount.innerHTML = `<div class="notice notice-danger">${esc(err.message)}</div>`; }
     });
 

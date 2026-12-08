@@ -2,7 +2,9 @@ import { getProject } from '../db.js';
 import { RULESET_VERSION } from './inspector/rules.js';
 import { runInspector, captureBaselines } from './inspector/run.js';
 import { buildComposition } from './layout/engine.js';
+import { comparePages } from './compare.js';
 import { listContent } from './layout/render.js';
+import { saveComparison, listComparisons } from './store.js';
 import { syncBrandLibrary, approveItem, verifyLibrary, ensureBrandShareLocked } from './library.js';
 import { loadBrand, loadPattern, renderSection, buildDocument } from './layout/render.js';
 import fs from 'node:fs';
@@ -122,7 +124,7 @@ export async function handleEngineApi({ req, res, pathname, searchParams, json, 
 
   /* ---------- project-scoped ---------- */
 
-  const projectMatch = pathname.match(/^\/api\/projects\/([^/]+)\/(site|inspector|baseline|composition)(\/.*)?$/);
+  const projectMatch = pathname.match(/^\/api\/projects\/([^/]+)\/(site|inspector|baseline|composition|compare)(\/.*)?$/);
   if (!projectMatch) return false;
   const project = getProject(projectMatch[1]);
   if (!project) { json(res, 404, { error: 'Проект не найден' }); return true; }
@@ -207,6 +209,33 @@ export async function handleEngineApi({ req, res, pathname, searchParams, json, 
       const job = startJob('baseline', async (progress) => {
         const result = await captureBaselines({ projectId, baseUrl: site.baseUrl, routes, widths, locales, kind, onProgress: progress });
         return { saved: result.saved.length, kind: result.kind };
+      });
+      json(res, 202, { jobId: job.id });
+      return true;
+    }
+  }
+
+  if (area === 'compare') {
+    if (req.method === 'GET') {
+      json(res, 200, { comparisons: listComparisons(projectId, 5) });
+      return true;
+    }
+    if (req.method === 'POST') {
+      const body = await readBody(req);
+      const site = getClientSite(projectId);
+      const beforeUrl = String(body.beforeUrl || (site?.baseUrl ? new URL('/ru/services', site.baseUrl).toString() : '')).trim();
+      const afterUrl = String(body.afterUrl || '').trim();
+      if (!afterUrl) { json(res, 400, { error: 'Укажите адрес исправленной страницы (worktree)' }); return true; }
+      const job = startJob('compare', async () => {
+        const result = await comparePages({
+          projectId, beforeUrl, afterUrl,
+          locale: String(body.locale || 'ru'),
+          route: String(body.route || '/ru/services'),
+          labelBefore: String(body.labelBefore || 'Исходная страница'),
+          labelAfter: String(body.labelAfter || 'Исправленная страница (worktree)'),
+        });
+        saveComparison({ ...result, projectId });
+        return result;
       });
       json(res, 202, { jobId: job.id });
       return true;

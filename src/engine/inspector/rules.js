@@ -70,6 +70,8 @@ export function ruleClippedHeadings(m, ctx) {
 export function ruleBrokenImages(m, ctx) {
   return m.images
     .filter((i) => i.src && i.naturalWidth === 0)
+    // A lazy image that never started loading is not a broken image.
+    .filter((i) => i.loading !== 'lazy')
     .filter((i) => !/^data:/.test(i.src))
     .map((i) => finding({
       rule: 'D3', cls: 'defect', severity: 'major', ...ctx,

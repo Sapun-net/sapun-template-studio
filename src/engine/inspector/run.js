@@ -16,6 +16,21 @@ const AXE_PATH = (() => {
 
 const CLASS_RANK = { defect: 0, deviation: 1, recommendation: 2 };
 
+
+/** Cookie banners are chrome, not page layout: dismiss them before measuring. */
+async function dismissConsent(page) {
+  const labels = /^(Отклонить|Принять|Разрешить|Reject|Decline|Deny|Accept all|Accept)$/i;
+  try {
+    const buttons = page.locator('button, [role="button"]');
+    const count = Math.min(await buttons.count(), 40);
+    for (let i = 0; i < count; i++) {
+      const text = (await buttons.nth(i).innerText().catch(() => '')).trim();
+      if (labels.test(text)) { await buttons.nth(i).click({ timeout: 2000 }).catch(() => {}); break; }
+    }
+    await page.waitForTimeout(250);
+  } catch { /* no banner */ }
+}
+
 async function settle(page) {
   await page.waitForTimeout(400);
   try { await page.evaluate(() => document.fonts?.ready); } catch { /* ignore */ }
@@ -124,7 +139,16 @@ export async function runInspector({ auditId, projectId, baseUrl, routes, widths
           const cell = { route, width, locale, url, status: 'ok', findings: 0 };
           const ctx = { route, viewport: width, locale };
           try {
-            const resp = await page.goto(url, { waitUntil: 'networkidle', timeout: 45000 });
+            // networkidle never settles on apps that poll (or on a local dev build);
+            // wait for the document, then for the real content and fonts.
+            let resp = null;
+            try {
+              resp = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
+            } catch (err) {
+              if (/Timeout/i.test(err.message)) resp = null; else throw err;
+            }
+            await page.waitForSelector('main, body > div', { timeout: 15000 }).catch(() => {});
+            await dismissConsent(page);
             cell.httpStatus = resp ? resp.status() : 0;
             await settle(page);
             const metrics = await page.evaluate(collectPage, { locale });
@@ -257,7 +281,8 @@ export async function captureBaselines({ projectId, baseUrl, routes, widths = [1
         await page.setViewportSize({ width, height: width <= 500 ? 844 : 1000 });
         for (const route of routes) {
           try {
-            await page.goto(new URL(route, baseUrl).toString(), { waitUntil: 'networkidle', timeout: 45000 });
+            await page.goto(new URL(route, baseUrl).toString(), { waitUntil: 'domcontentloaded', timeout: 45000 });
+            await page.waitForSelector('main, body > div', { timeout: 15000 }).catch(() => {});
             await settle(page);
             const file = path.join(root, `${safeName(route)}-${locale}-${width}.png`);
             ensureDir(path.dirname(file));

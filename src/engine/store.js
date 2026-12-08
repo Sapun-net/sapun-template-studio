@@ -96,6 +96,19 @@ CREATE TABLE IF NOT EXISTS library_hashes (
   sha256 TEXT NOT NULL,
   recorded_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS comparisons (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  before_url TEXT NOT NULL DEFAULT '',
+  after_url TEXT NOT NULL DEFAULT '',
+  route TEXT NOT NULL DEFAULT '',
+  locale TEXT NOT NULL DEFAULT '',
+  compare_url TEXT NOT NULL DEFAULT '',
+  shots_json TEXT NOT NULL DEFAULT '{}',
+  errors_json TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_comparisons_project ON comparisons(project_id, created_at);
 CREATE TABLE IF NOT EXISTS composition_plans (
   id TEXT PRIMARY KEY,
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -381,4 +394,26 @@ export function listPlans(projectId, limit = 8) {
       id: row.id, route: row.route, locale: row.locale, status: row.status,
       chain: parse(row.pattern_chain_json, []), previewPath: row.preview_path, createdAt: row.created_at,
     }));
+}
+
+export function saveComparison(c) {
+  const db = getDb();
+  db.prepare(`INSERT INTO comparisons (id, project_id, before_url, after_url, route, locale, compare_url, shots_json, errors_json, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+    c.id, c.projectId, c.beforeUrl, c.afterUrl, c.route || '', c.locale || '', c.compareUrl,
+    JSON.stringify(c.shots || {}), JSON.stringify(c.errors || []), c.createdAt || new Date().toISOString(),
+  );
+  return getComparison(c.id);
+}
+
+export function getComparison(id) {
+  const row = getDb().prepare('SELECT * FROM comparisons WHERE id = ?').get(id);
+  if (!row) return null;
+  return { ...row, shots: JSON.parse(row.shots_json || '{}'), errors: JSON.parse(row.errors_json || '[]') };
+}
+
+export function listComparisons(projectId, limit = 5) {
+  return getDb().prepare('SELECT * FROM comparisons WHERE project_id = ? ORDER BY created_at DESC LIMIT ?')
+    .all(projectId, limit)
+    .map((row) => ({ ...row, shots: JSON.parse(row.shots_json || '{}'), errors: JSON.parse(row.errors_json || '[]') }));
 }

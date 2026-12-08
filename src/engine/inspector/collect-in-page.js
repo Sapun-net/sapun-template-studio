@@ -378,6 +378,7 @@ export function collectPage(cfg = {}) {
       width: px(r.width), height: px(r.height),
       ratio: r.height > 0 ? px(r.width / r.height) : 0,
       alt: img.getAttribute('alt') || '',
+      loading: img.loading || '',
       objectFit: getComputedStyle(img).objectFit,
     });
   }
