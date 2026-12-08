@@ -11,6 +11,8 @@ import { saveComparison, listComparisons } from './store.js';
 import { syncBrandLibrary, approveItem, verifyLibrary, ensureBrandShareLocked } from './library.js';
 import { listProfessional, renderProfessionalView, renderCompare, decideProfessional, addProfessionalSource, professionalAsset } from './professional.js';
 import { discover, freezeApproved, unfreezeApproved, listApproved, approvedSlots, composeApproved, composedView } from './discover.js';
+import { understandBrief, collectCandidates, rankCandidates, importCandidate, listDiscovered, researchStatus, loadCatalog, approveDiscovered, verifyDiscovered } from './research.js';
+import { chromium } from 'playwright-core';
 import { loadBrand, loadPattern, renderSection, buildDocument } from './layout/render.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -113,6 +115,60 @@ export async function handleEngineApi({ req, res, pathname, searchParams, json, 
     return true;
   }
 
+  /* ---------- dynamic research ---------- */
+
+  if (pathname === '/api/engine/research/status' && req.method === 'GET') {
+    json(res, 200, researchStatus());
+    return true;
+  }
+
+  if (pathname === '/api/engine/discovered' && req.method === 'GET') {
+    json(res, 200, { items: listDiscovered() });
+    return true;
+  }
+
+  const discApprove = pathname.match(/^\/api\/engine\/discovered\/([^/]+)\/approve$/);
+  if (discApprove && req.method === 'POST') {
+    try { json(res, 200, approveDiscovered(decodeURIComponent(discApprove[1]), { by: 'owner' })); }
+    catch (err) { json(res, 409, { error: err.message }); }
+    return true;
+  }
+
+  const discVerify = pathname.match(/^\/api\/engine\/discovered\/([^/]+)\/verify$/);
+  if (discVerify && req.method === 'GET') {
+    try { json(res, 200, verifyDiscovered(decodeURIComponent(discVerify[1]))); }
+    catch (err) { json(res, 404, { error: err.message }); }
+    return true;
+  }
+
+  if (pathname === '/api/engine/research' && req.method === 'POST') {
+    const body = await readBody(req);
+    const brief = String(body.brief || '').trim();
+    if (!brief) { json(res, 400, { error: 'Опишите задачу' }); return true; }
+    const limit = Math.max(1, Math.min(4, Number(body.limit) || 3));
+    const job = startJob('research', async (progress) => {
+      progress({ done: 0, total: 4, step: 'агент читает задачу' });
+      const design = await understandBrief(brief);
+      progress({ done: 1, total: 4, step: 'поиск по источникам' });
+      const pool = await collectCandidates(design);
+      progress({ done: 2, total: 4, step: `отбор из ${pool.length} кандидатов` });
+      const picks = (await rankCandidates(design, pool)).slice(0, limit);
+      progress({ done: 3, total: 4, step: `импорт ${picks.length}` });
+      const browser = await chromium.launch({ channel: 'chrome', headless: true });
+      const imported = [];
+      try {
+        for (const [i, pick] of picks.entries()) {
+          try { imported.push(await importCandidate(pick, { browser })); }
+          catch (err) { imported.push({ ...pick, error: err.message }); }
+          progress({ done: 3, total: 4, step: `импорт ${i + 1}/${picks.length}` });
+        }
+      } finally { await browser.close(); }
+      return { brief: design, poolSize: pool.length, picks: picks.map((p) => ({ name: p.name, source: p.sourceName, license: p.license, reason: p.reason })), imported };
+    });
+    json(res, 200, { jobId: job.id });
+    return true;
+  }
+
   /* ---------- discovery & approved compositions ---------- */
 
   if (pathname === '/api/engine/discover' && req.method === 'POST') {
@@ -136,8 +192,35 @@ export async function handleEngineApi({ req, res, pathname, searchParams, json, 
   const approvedCompose = pathname.match(/^\/api\/engine\/approved\/([^/]+)\/compose$/);
   if (approvedCompose && req.method === 'POST') {
     const body = await readBody(req);
-    try { json(res, 200, composeApproved(decodeURIComponent(approvedCompose[1]), body.content || {})); }
-    catch (err) { json(res, 409, { error: err.message }); }
+    const id = decodeURIComponent(approvedCompose[1]);
+    try {
+      const result = composeApproved(id, body.content || {});
+      // Проверка с фактическим содержанием: браузерная, а не «текст подставился».
+      const browser = await chromium.launch({ channel: 'chrome', headless: true });
+      try {
+        const page = await browser.newPage();
+        for (const width of [1440, 390]) {
+          await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+          await page.goto(`http://127.0.0.1:${process.env.PORT || 4199}${result.url}`, { waitUntil: 'networkidle', timeout: 30000 });
+          await page.waitForTimeout(600);
+          const issues = await page.evaluate(() => {
+            const out = [];
+            if (document.documentElement.scrollWidth - window.innerWidth > 1) out.push(`горизонтальное переполнение ${document.documentElement.scrollWidth - window.innerWidth}px`);
+            for (const el of document.querySelectorAll('h1,h2,h3,p,li,span,a')) {
+              if (el.children.length) continue;
+              const s = getComputedStyle(el);
+              if (s.overflow === 'hidden' && el.scrollWidth > el.clientWidth + 2) out.push(`обрезан текст: ${el.textContent.trim().slice(0, 30)}`);
+              if (el.scrollHeight > el.clientHeight + 2 && s.overflow === 'hidden') out.push(`не влезает по высоте: ${el.textContent.trim().slice(0, 30)}`);
+            }
+            return out.slice(0, 6);
+          });
+          result.verification = result.verification || {};
+          result.verification[width] = { ok: issues.length === 0, issues };
+        }
+      } finally { await browser.close(); }
+      result.verification.ok = Object.values(result.verification).every((v) => v?.ok);
+      json(res, 200, result);
+    } catch (err) { json(res, 409, { error: err.message }); }
     return true;
   }
 

@@ -1,0 +1,71 @@
+{
+  "id": "sb-modern-business",
+  "title": "modern-business",
+  "source": {
+    "label": "Start Bootstrap",
+    "url": "https://github.com/StartBootstrap/startbootstrap-modern-business",
+    "license": "MIT"
+  },
+  "sourceId": "startbootstrap",
+  "reason": "Многосекционный корпоративный шаблон с чистой сеткой, карточками и CTA — легко адаптировать под каталог объектов и агентов",
+  "meta": "A multipurpose Bootstrap full website template created by Start Bootstrap ★1087",
+  "importedAt": "2026-12-08T14:50:00.472Z",
+  "entry": "index.html",
+  "files": [
+    {
+      "file": "about.html",
+      "hash": "55e419c44cecff9e5b145a3ec4593646801386e7131903fa07b2fb4c1986d2b0"
+    },
+    {
+      "file": "assets/favicon.ico",
+      "hash": "8b1060f193768c55bc48dede8ba8da9be6c93f8e6dcae946e36f1a8956b7269b"
+    },
+    {
+      "file": "blog-home.html",
+      "hash": "1aced57de8e3498d9f32c10fa3589972ec61d08ea28f4f88ccfda349821f1c05"
+    },
+    {
+      "file": "blog-post.html",
+      "hash": "c8cc03c7f1853692f0e166e425bdc7cf2a6f39285d2b7ddbcc5e16e21c2ca431"
+    },
+    {
+      "file": "contact.html",
+      "hash": "797ef25f80da7ddd9eb6c9fa50144539805e404ebad30ebc7cd7d03fb75b917a"
+    },
+    {
+      "file": "css/styles.css",
+      "hash": "c97338db14e66a26fb733a982d3c51f55acff638de3444767e4f6f09646a1063"
+    },
+    {
+      "file": "faq.html",
+      "hash": "546cab2b30b5fba6cd4a224366392704eb3fa8b74694924f06b8b4c5158f259a"
+    },
+    {
+      "file": "index.html",
+      "hash": "c19b4c03d3e37b666c74684696205111d2fa3553f99326648665510ef88ff08d"
+    },
+    {
+      "file": "js/scripts.js",
+      "hash": "8205c4d73320348888e46ebfb2796ee701dc2416801e54d8f491620a9c6f6c1f"
+    },
+    {
+      "file": "portfolio-item.html",
+      "hash": "27197439b48b96d3d01613a5fa27a3311e2bf4a1a750959954f3e57b8449e7a6"
+    },
+    {
+      "file": "portfolio-overview.html",
+      "hash": "b7d991bb60701db483fc2a9f533a34f1ff46491ae406e4248488cd60a530c173"
+    },
+    {
+      "file": "pricing.html",
+      "hash": "9a05cacfc04f1fae1814fa879a671f811216b465c457ca7dde84dc8cde44746f"
+    }
+  ],
+  "fileCount": 12,
+  "bundleHash": "dc01886e130b273bc9d85f69328ed26f79be09a0c038798bbe434c725b944614",
+  "licenseSnippet": "The MIT License (MIT)\n\nCopyright (c) 2013-2023 Start Bootstrap LLC\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, an",
+  "shots": {
+    "desktop": "/media/discovered/sb-modern-business-1440.png",
+    "mobile": "/media/discovered/sb-modern-business-390.png"
+  }
+}

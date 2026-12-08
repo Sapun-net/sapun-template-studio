@@ -311,6 +311,55 @@ export function createEngine(ui) {
 
   /* ---------------- discovery & approved reuse ---------------- */
 
+
+  function discoveredCards(items) {
+    if (!items.length) return '<p class="muted small" style="margin:0">Пока ничего не найдено.</p>';
+    return `<div class="pro-grid" style="padding:18px">${items.map((d) => `<article class="pro-card">
+      <a class="pro-shot" href="/media/discovered/${esc(d.id)}/index.html" target="_blank" rel="noopener">
+        ${d.shots?.desktop ? `<img src="${esc(d.shots.desktop)}" alt="${esc(d.title)}" loading="lazy">` : '<div class="pro-shot-empty">нет снимка</div>'}
+      </a>
+      <div class="pro-body">
+        <div class="pro-top"><span class="pro-cat">${esc(d.source?.label)}</span><span class="pro-badge">${esc(d.source?.license)}</span></div>
+        <h4 class="pro-title">${esc(d.title)}</h4>
+        <p class="pro-notes">${esc(d.reason || d.meta || '')}</p>
+        <a class="pro-src" href="${esc(d.source?.url || '#')}" target="_blank" rel="noopener">исходный шаблон ↗</a>
+        <div class="pro-actions">
+          <button class="btn btn-ghost btn-sm" data-disc-open="${esc(d.id)}">Открыть</button>
+          <a class="btn btn-ghost btn-sm" href="${esc(d.shots?.mobile || d.shots?.desktop || '#')}" target="_blank" rel="noopener">Mobile</a>
+        </div>
+      </div>
+    </article>`).join('')}</div>`;
+  }
+
+  async function renderDiscovered() {
+    const mount = document.querySelector('#disc-found');
+    if (!mount) return;
+    try {
+      const { items } = await api('/api/engine/discovered');
+      mount.innerHTML = `<div class="row-between" style="padding:14px 18px 0">
+          <div class="kicker muted">Найдено в источниках · новые шаблоны</div>
+          <span class="muted small">${items.length} шт.</span>
+        </div>${discoveredCards(items)}`;
+      mount.querySelectorAll('[data-disc-open]').forEach((b) => b.addEventListener('click', () => window.open(`/media/discovered/${encodeURIComponent(b.dataset.discOpen)}/index.html`, '_blank')));
+    } catch (err) { mount.innerHTML = `<div class="notice notice-danger">${esc(err.message)}</div>`; }
+  }
+
+  async function runResearch(brief) {
+    const out = document.querySelector('#disc-result');
+    const status = document.querySelector('#disc-status');
+    const btn = document.querySelector('#disc-research');
+    btn.disabled = true;
+    out.innerHTML = '<div class="job-line"><span class="spinner-sm"></span> агент читает задачу…</div>';
+    try {
+      const { jobId } = await api('/api/engine/research', { method: 'POST', body: { brief, limit: 3 } });
+      const job = await pollJob(jobId, out, () => {});
+      setTimeout(renderDiscovered, 300);
+      status.textContent = job.result ? `найдено ${job.result.imported.filter((i) => !i.error).length} из ${job.result.poolSize}` : '';
+    } catch (err) {
+      out.innerHTML = `<div class="notice notice-danger">${esc(err.message)}</div>`;
+    } finally { btn.disabled = false; }
+  }
+
   function discoverPanel() {
     return `<section class="panel" id="discover">
       <div class="row-between" style="padding:16px 18px;border-bottom:1px solid var(--line)">
@@ -323,11 +372,13 @@ export function createEngine(ui) {
       <div style="padding:14px 18px;border-bottom:1px solid var(--line)">
         <textarea id="disc-brief" rows="3" style="width:100%;font:inherit;padding:10px 12px;border:1px solid var(--line-strong);border-radius:8px" placeholder="Например: страница услуг — первый экран, три этапа, преимущества и четыре тарифа"></textarea>
         <div class="chip-row" style="margin-top:10px">
-          <button class="btn btn-sm" id="disc-go">Найти дизайн</button>
+          <button class="btn btn-sm" id="disc-go">Найти в библиотеке</button>
+          <button class="btn btn-sm btn-ghost" id="disc-research">Найти новые дизайны в источниках</button>
           <span class="muted small" id="disc-status"></span>
         </div>
       </div>
       <div id="disc-result"></div>
+      <div id="disc-found" style="border-top:1px solid var(--line)"></div>
       <div id="disc-approved" style="padding:14px 18px;border-top:1px solid var(--line)"></div>
     </section>`;
   }
@@ -387,6 +438,12 @@ export function createEngine(ui) {
   }
 
   function wireDiscover() {
+    document.querySelector('#disc-research')?.addEventListener('click', () => {
+      const brief = document.querySelector('#disc-brief').value.trim();
+      if (!brief) { document.querySelector('#disc-status').textContent = 'опишите задачу'; return; }
+      runResearch(brief);
+    });
+
     document.querySelector('#disc-go')?.addEventListener('click', async () => {
       const brief = document.querySelector('#disc-brief').value.trim();
       const status = document.querySelector('#disc-status');
@@ -401,6 +458,7 @@ export function createEngine(ui) {
       } catch (err) { out.innerHTML = `<div class="notice notice-danger">${esc(err.message)}</div>`; status.textContent = ''; }
     });
     renderApproved();
+    renderDiscovered();
   }
 
   function proGallery(pro) {

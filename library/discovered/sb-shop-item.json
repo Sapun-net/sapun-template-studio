@@ -1,0 +1,39 @@
+{
+  "id": "sb-shop-item",
+  "title": "shop-item",
+  "source": {
+    "label": "Start Bootstrap",
+    "url": "https://github.com/StartBootstrap/startbootstrap-shop-item",
+    "license": "MIT"
+  },
+  "sourceId": "startbootstrap",
+  "reason": "Шаблон карточки товара с галереей, ценой и кнопкой покупки — основа для страницы товара",
+  "meta": "A shop item Bootstrap HTML template created by Start Bootstrap ★145",
+  "importedAt": "2026-12-08T14:49:01.369Z",
+  "entry": "index.html",
+  "files": [
+    {
+      "file": "assets/favicon.ico",
+      "hash": "8b1060f193768c55bc48dede8ba8da9be6c93f8e6dcae946e36f1a8956b7269b"
+    },
+    {
+      "file": "css/styles.css",
+      "hash": "22623ab71bda5d8a0581b9256e19c4b6747c0ed67b9e081b4da1d4bbb3317d4e"
+    },
+    {
+      "file": "index.html",
+      "hash": "ef9e8ca8fa677199af0de0e374a17ffe529d09513c8ef4c10ee342564d28d297"
+    },
+    {
+      "file": "js/scripts.js",
+      "hash": "282a8ae856b3c65e8186842153b470dd9240b19799f3bc8915b0d32789e7d40e"
+    }
+  ],
+  "fileCount": 4,
+  "bundleHash": "a563fe3df8abc2c029016252a1a2db12228eba7f14abb7b5ee48a8a484c400ef",
+  "licenseSnippet": "The MIT License (MIT)\n\nCopyright (c) 2013-2023 Start Bootstrap LLC\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, an",
+  "shots": {
+    "desktop": "/media/discovered/sb-shop-item-1440.png",
+    "mobile": "/media/discovered/sb-shop-item-390.png"
+  }
+}

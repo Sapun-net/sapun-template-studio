@@ -1,0 +1,123 @@
+{
+  "id": "sb-agency",
+  "title": "agency",
+  "source": {
+    "label": "Start Bootstrap",
+    "url": "https://github.com/StartBootstrap/startbootstrap-agency",
+    "license": "MIT"
+  },
+  "sourceId": "startbootstrap",
+  "reason": "Одностраничный шаблон агентства с секциями услуг, команды и контактов — ближайшая база под сайт агентства недвижимости",
+  "meta": "A one page HTML theme for agencies created by Start Bootstrap ★2033",
+  "importedAt": "2026-12-08T14:49:52.869Z",
+  "entry": "index.html",
+  "files": [
+    {
+      "file": "assets/favicon.ico",
+      "hash": "8b1060f193768c55bc48dede8ba8da9be6c93f8e6dcae946e36f1a8956b7269b"
+    },
+    {
+      "file": "assets/img/about/1.jpg",
+      "hash": "432b0fa6c2638f12cf6a01bdc2a5d00fc3de2f00fcafd45023ecdf971b664666"
+    },
+    {
+      "file": "assets/img/about/2.jpg",
+      "hash": "214de98400270730e03ffecf78d64c233f4f59f60c18b93bd119ac52579dac93"
+    },
+    {
+      "file": "assets/img/about/3.jpg",
+      "hash": "861252e37121313bc77992c1893278b756c3dcaa7a86734b59d2d53f39c1aa05"
+    },
+    {
+      "file": "assets/img/about/4.jpg",
+      "hash": "9e14d16edbff263e07f4c8acd102c3c962f4e9570940ace94b427f5d979ad48a"
+    },
+    {
+      "file": "assets/img/close-icon.svg",
+      "hash": "1411b3f7a17af0b05a2b5c8659c9a3203e1c6dd7baf3ea9ee31642c781672ef5"
+    },
+    {
+      "file": "assets/img/header-bg.jpg",
+      "hash": "d7e00f6de9a8e90d3bb7482018ee37270869d1cc983063bfa3a9f7ef3f57c1ff"
+    },
+    {
+      "file": "assets/img/logos/facebook.svg",
+      "hash": "2c11b373840da693b4cb9a85a4f5a3d437aa1ac783611483c6fcca53c74b757d"
+    },
+    {
+      "file": "assets/img/logos/google.svg",
+      "hash": "6bb663a26f94c6f00fb3f696f24610f0e8dd92630641891849652188f6a87981"
+    },
+    {
+      "file": "assets/img/logos/ibm.svg",
+      "hash": "65d9f33252083ea65707c9423b6b72ac1cf42bd82f6aebe3f05c15b097b9a94b"
+    },
+    {
+      "file": "assets/img/logos/microsoft.svg",
+      "hash": "0bc609e3a57c0f155f651cfe93f5892dd5f887c0cf10a5b78c76bfa426df5f63"
+    },
+    {
+      "file": "assets/img/map-image.png",
+      "hash": "ac8a5781cfbd97db15820eef8e6f9e41d80930d1d91f383bba1f17c8c57a6b88"
+    },
+    {
+      "file": "assets/img/navbar-logo.svg",
+      "hash": "e7f708e0b48f4d47ed541e9752867507445292a1fc9b0efa196ec1d57b0eef0c"
+    },
+    {
+      "file": "assets/img/portfolio/1.jpg",
+      "hash": "980473584e37fbb4551ad28d960d2ce0909679ad60f4f99c54576b4741e4971b"
+    },
+    {
+      "file": "assets/img/portfolio/2.jpg",
+      "hash": "9daf7f20913ac52d3469ab7075d9199722cf65662168fa0e8636806b96d6479f"
+    },
+    {
+      "file": "assets/img/portfolio/3.jpg",
+      "hash": "33ca19e694f71282db443b3b942bca221d86883e95e011bb771d0cb3446d296a"
+    },
+    {
+      "file": "assets/img/portfolio/4.jpg",
+      "hash": "845880f944f3a2110eefa660d812ff3ad880f98298a1e353fe683951454ed69a"
+    },
+    {
+      "file": "assets/img/portfolio/5.jpg",
+      "hash": "a08ec93b165bceab47bdc4b1190df447e45ff1dcc41b30ba636865e5ef0fa956"
+    },
+    {
+      "file": "assets/img/portfolio/6.jpg",
+      "hash": "c32c6d837eb2f8d8d2d4a5d44a410cba1ba62966595fa55ead901bdc076e5706"
+    },
+    {
+      "file": "assets/img/team/1.jpg",
+      "hash": "b50e2034c71bc857282472d0f6c72b82536ed85819ab4d2db86b07dc87752e3d"
+    },
+    {
+      "file": "assets/img/team/2.jpg",
+      "hash": "c25a1509d58b94472e36742e02f1c595622d133d589e22e07438812062f5d50c"
+    },
+    {
+      "file": "assets/img/team/3.jpg",
+      "hash": "5070e849bc770daf61606c98ee4922c6f597cfea9fab0335fa8d4aa98acfed83"
+    },
+    {
+      "file": "css/styles.css",
+      "hash": "36e30dedf27c9a8bd3db4dd71fc074f343d16ff74dfa5fc66c7340408c528fae"
+    },
+    {
+      "file": "index.html",
+      "hash": "3b89a428da39a6f1bb2b280788a15c9156184d1292ee5303329ae85af46e480e"
+    },
+    {
+      "file": "js/scripts.js",
+      "hash": "e07bdd6147c86f2c1c033aa0cbc08be5bea50a9abcb4b6f05184eeaea1dea53d"
+    }
+  ],
+  "fileCount": 25,
+  "bundleHash": "1b421e2102180595d2798d0707c7b1828030729213c4346a1e7815bfcfa06a99",
+  "licenseSnippet": "The MIT License (MIT)\n\nCopyright (c) 2013-2023 Start Bootstrap LLC\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, an",
+  "shots": {
+    "desktop": "/media/discovered/sb-agency-1440.png",
+    "mobile": "/media/discovered/sb-agency-390.png"
+  }
+}

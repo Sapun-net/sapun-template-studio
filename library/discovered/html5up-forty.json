@@ -1,0 +1,327 @@
+{
+  "id": "html5up-forty",
+  "title": "forty",
+  "source": {
+    "label": "HTML5 UP",
+    "url": "https://html5up.net/forty",
+    "license": "CC-BY-3.0"
+  },
+  "sourceId": "html5up",
+  "reason": "Сетка image-tiles с переходами на вторичные страницы — удобно для карточек объектов и детальных страниц",
+  "meta": "Forty | HTML5 UP This is Forty, my latest and greatest addition to HTML5 UP and, per its incredibly creative name, my 40th (woohoo)! It's built around a grid of &quot;image tiles&quot; that are set up to smoothly transition to secondary landing pages (for which a separate page template is provided), and includes a number of neat effects (check out the menu!), extra features, and all the usual stuf",
+  "importedAt": "2026-12-08T14:50:05.539Z",
+  "entry": "index.html",
+  "files": [
+    {
+      "file": "LICENSE.txt",
+      "hash": "d7b98629668e4968281c7083336bc292ae55e2ca3a5469072b9657dd2c1a634e"
+    },
+    {
+      "file": "README.txt",
+      "hash": "e5a936bf5cca68f9874074b5ab90aef311d7bc5612f9302e3e7b65983ebe103a"
+    },
+    {
+      "file": "assets/css/fontawesome-all.min.css",
+      "hash": "24926431fdf5baff0c1929f104152a0726dedf19181876f04cfbc78c98ee318f"
+    },
+    {
+      "file": "assets/css/main.css",
+      "hash": "475f2a1032feda237edf1fadc7e64e91bb65e8b08e981857d8d50d2204799e48"
+    },
+    {
+      "file": "assets/css/noscript.css",
+      "hash": "c38e731a5189e139dd789e77c910a5728498c4fc9c911f1d24b4cb21d469af7b"
+    },
+    {
+      "file": "assets/js/breakpoints.min.js",
+      "hash": "309febcd6d6e0cf092201532215f03a6a9f30b30f26203272a4861d704e7cd52"
+    },
+    {
+      "file": "assets/js/browser.min.js",
+      "hash": "c4217feebdd357e8a952e0ffbaa02791e5323482b8e3d80b3f714b84b1664103"
+    },
+    {
+      "file": "assets/js/jquery.min.js",
+      "hash": "ff1523fb7389539c84c65aba19260648793bb4f5e29329d2ee8804bc37a3fe6e"
+    },
+    {
+      "file": "assets/js/jquery.scrollex.min.js",
+      "hash": "fc25b75fb3fc8b42756413be387e0d7a602813125283d2384551961d73ea784e"
+    },
+    {
+      "file": "assets/js/jquery.scrolly.min.js",
+      "hash": "8b6571ea2c3631ff50bb4b96e7f9081c6e33ebaadef9cb2ca5955d5e0b625a02"
+    },
+    {
+      "file": "assets/js/main.js",
+      "hash": "c165d973eb62602f330543fda9833ffcab8a5125640186634be02226eeb5c716"
+    },
+    {
+      "file": "assets/js/util.js",
+      "hash": "c2e1e72b0de356f6ce184e3af4fa8ab6590a2581162905a27d77886b2d960e00"
+    },
+    {
+      "file": "assets/sass/base/_page.scss",
+      "hash": "fddbdc87c5eca609360d1fda394e6f23e6e0bda09ab2c9e11c7d28d433d540c8"
+    },
+    {
+      "file": "assets/sass/base/_reset.scss",
+      "hash": "76ff1192d14fd2af2ce319b58d3c867902d0538ba720c385aff3afc4383c4192"
+    },
+    {
+      "file": "assets/sass/base/_typography.scss",
+      "hash": "3154dadc152d7e596437c3140af23181e74e60e32b088d0357990741672d2481"
+    },
+    {
+      "file": "assets/sass/components/_actions.scss",
+      "hash": "c66cd0562b39f228d8d59292d62417ca342e75129ca468fb2c2c4c0fb3a6ec5e"
+    },
+    {
+      "file": "assets/sass/components/_box.scss",
+      "hash": "1c5f6c0156f58485097f7b6379359ddc189343108d332b4d295ac90bfaf24e20"
+    },
+    {
+      "file": "assets/sass/components/_button.scss",
+      "hash": "cbb1bc0badfff383658a9b4de2be37b8776fd1d4a723b475145691f7c286f395"
+    },
+    {
+      "file": "assets/sass/components/_contact-method.scss",
+      "hash": "e6a100e8808bdbc26bc1c0bba168e4e066874a59df40cac7e8f59ce762a85954"
+    },
+    {
+      "file": "assets/sass/components/_form.scss",
+      "hash": "760a222c2ee774ae1fe45d55d4af9bc311f2d0c5dd6ab05449694d945cb8acb0"
+    },
+    {
+      "file": "assets/sass/components/_icon.scss",
+      "hash": "04a90f3bd9c1f4958c1afd1fb81dc6f31228e8b730d74f1cbe5ef793c4dec856"
+    },
+    {
+      "file": "assets/sass/components/_icons.scss",
+      "hash": "c16e58e999f5a521ca36ba27c10b871f842c8ca55129b4d27c1b21c2391e4dad"
+    },
+    {
+      "file": "assets/sass/components/_image.scss",
+      "hash": "5333d9ab7b0b24952e1c0cdfc7251217813d275aa582305094781cceab5ef1ec"
+    },
+    {
+      "file": "assets/sass/components/_list.scss",
+      "hash": "182db69aab67648e0c1dfcf05008d8d5bcde4e3c091d2159306a68d65fa4e923"
+    },
+    {
+      "file": "assets/sass/components/_pagination.scss",
+      "hash": "1ab8d9a7026db29d7b1291fc63061164cdde1320804b5087e5dab0c91cf882e3"
+    },
+    {
+      "file": "assets/sass/components/_row.scss",
+      "hash": "e6a6ff8b3bfbb73093bdc11838873b935c6a7f72adf2f18ce5e1090489e9917c"
+    },
+    {
+      "file": "assets/sass/components/_section.scss",
+      "hash": "1021b34ebb92d6220ea41303f27fa51309c298e3be0e939fb60a0c7e63c92320"
+    },
+    {
+      "file": "assets/sass/components/_spotlights.scss",
+      "hash": "47529ecc267268b39339fbd470292e801fa5e5088603de193239ae65ece42bd4"
+    },
+    {
+      "file": "assets/sass/components/_table.scss",
+      "hash": "723a66a72bee61ef45aa35899df1eddf5146de8c266971411d2b1ab1717f8b8e"
+    },
+    {
+      "file": "assets/sass/components/_tiles.scss",
+      "hash": "285de7e0aa5997d1769ba9502092424bf0c04eaeef45da9a12690b43095a7488"
+    },
+    {
+      "file": "assets/sass/layout/_banner.scss",
+      "hash": "4c114295b29e556ca39399a8b1e3aea8fb0471bafefa321707896cd02fb9fe70"
+    },
+    {
+      "file": "assets/sass/layout/_contact.scss",
+      "hash": "e00acd36444f62a93fe7b9e463b02c61676b7a595d6f0c6f5bdc7a40eb6ed402"
+    },
+    {
+      "file": "assets/sass/layout/_footer.scss",
+      "hash": "b4ff939615afe93203c7219fe505c23b1e4eee5bafe4820eb2117f1a6ce11321"
+    },
+    {
+      "file": "assets/sass/layout/_header.scss",
+      "hash": "7bddee1bf42b2a3b402ea842346d29ccc5726f9a775cb15531c3cb81aa1e0538"
+    },
+    {
+      "file": "assets/sass/layout/_main.scss",
+      "hash": "921547c7a39b78012bc39f4724e2a5b1155200f71abae6d4574ba43812a2f6a8"
+    },
+    {
+      "file": "assets/sass/layout/_menu.scss",
+      "hash": "caf37a8416dabc6a05c75d74835b62a7364276c0e567438f6c07b3b653e8b241"
+    },
+    {
+      "file": "assets/sass/layout/_wrapper.scss",
+      "hash": "46640a0f25a4d9126cadd50a9a5721d60b69641bbe2d6067ccf7595e98108e53"
+    },
+    {
+      "file": "assets/sass/libs/_breakpoints.scss",
+      "hash": "acda021bb809760083b40a54e76454bc58a56a2ec90965ea5a6820e2fb67f286"
+    },
+    {
+      "file": "assets/sass/libs/_functions.scss",
+      "hash": "fc832d9ccc89117bb05beed1e5fb328e7f909845d2220a1060375142f51b7e5d"
+    },
+    {
+      "file": "assets/sass/libs/_html-grid.scss",
+      "hash": "423fd36f530e34b329996d06b0db7c8543fc2034d0c12d479246fc0e498cc662"
+    },
+    {
+      "file": "assets/sass/libs/_mixins.scss",
+      "hash": "63a02894ddc14717b0d58982ba6220f58bf20c3b9fdfc58f70a282168cb35c85"
+    },
+    {
+      "file": "assets/sass/libs/_vars.scss",
+      "hash": "a4f71a7dc09cbe32a5e2fcbc65fada91f07b8a67cd19e2cb9e429ccf7b267069"
+    },
+    {
+      "file": "assets/sass/libs/_vendor.scss",
+      "hash": "f081f8ff029549e642a7ff5a615752e1e9032258b635abcef39f59e747d39d12"
+    },
+    {
+      "file": "assets/sass/main.scss",
+      "hash": "84968e55ce1ce2c99015206a8a7bfe1929800f7401414b60fe4d96b8bdec75a9"
+    },
+    {
+      "file": "assets/sass/noscript.scss",
+      "hash": "71da345608806f59930228f1ad6575e002c9e140da233c7fec84e41cc32e5658"
+    },
+    {
+      "file": "assets/webfonts/fa-brands-400.eot",
+      "hash": "e4299464e7b012968eed63ac2db1c9509f56bca409ef9f71f2926a8c3c80b2a9"
+    },
+    {
+      "file": "assets/webfonts/fa-brands-400.svg",
+      "hash": "a3b9817780214caf01e8aec20bcdc2305a1ff34a15fae81ecd0923df9cd5cd0a"
+    },
+    {
+      "file": "assets/webfonts/fa-brands-400.ttf",
+      "hash": "cda59d6efffa685830fd95b55f64ae9cb51279cd34b2410b69f84c7ec30157d9"
+    },
+    {
+      "file": "assets/webfonts/fa-brands-400.woff",
+      "hash": "f9217f66874b0c01cd8c10b6a295dbc4f609acb6f5adc41c37da46641b57eb02"
+    },
+    {
+      "file": "assets/webfonts/fa-brands-400.woff2",
+      "hash": "8ea8791754915a898a3100e63e32978a6d1763be6df8e73a39d3a90d691cdeef"
+    },
+    {
+      "file": "assets/webfonts/fa-regular-400.eot",
+      "hash": "79d088064beb3826054fb88165416235897a856ca952fca1498b1c59b16aaa48"
+    },
+    {
+      "file": "assets/webfonts/fa-regular-400.svg",
+      "hash": "be0a084962d8066884f7fe9bd27ec16e51f5a93b72a502c92c5a24dc87eb2ebc"
+    },
+    {
+      "file": "assets/webfonts/fa-regular-400.ttf",
+      "hash": "e8711bbb871afd8e9dea60e16d30f00c7e4837bbc9807065017475b849fa2313"
+    },
+    {
+      "file": "assets/webfonts/fa-regular-400.woff",
+      "hash": "cb9e9e693192413cde2b1f21c1dc1d44b6fe7b27cc2b458e8b359d18f9ff8f4e"
+    },
+    {
+      "file": "assets/webfonts/fa-regular-400.woff2",
+      "hash": "e42a88444448ac3d60549cc7c1ff2c8a9cac721034c073d80a14a44e79730cca"
+    },
+    {
+      "file": "assets/webfonts/fa-solid-900.eot",
+      "hash": "373c04fd2418f5c77eea49d514731058f1907a94ff3b4e5d7c3e5767e8b53d8b"
+    },
+    {
+      "file": "assets/webfonts/fa-solid-900.svg",
+      "hash": "9674eb1bd5504717903837093a67668ea88f2ed006d91367d0d4b7aa1f9211fc"
+    },
+    {
+      "file": "assets/webfonts/fa-solid-900.ttf",
+      "hash": "af6397503fcefbd613976c21ad5c1e37298c18bbe07d096db03ccd3af6e05ba8"
+    },
+    {
+      "file": "assets/webfonts/fa-solid-900.woff",
+      "hash": "3f6d3488cf65374f6f676c315340b0ac2be832bd55240c809448e36ef9b96326"
+    },
+    {
+      "file": "assets/webfonts/fa-solid-900.woff2",
+      "hash": "9834b82ad26e2a37583d22676a12dd2eb0fe7c80356a2114d0db1aa8b3899537"
+    },
+    {
+      "file": "elements.html",
+      "hash": "84f8ae6b2a42df83c7e95b77a9493a31c6de1a9439576193ff4fd5b915001f81"
+    },
+    {
+      "file": "generic.html",
+      "hash": "c4d56d79725d7efd1edcc5a2107c90e4d5c33ea18011b3732a24d02775798229"
+    },
+    {
+      "file": "images/banner.jpg",
+      "hash": "a926cd466b4910a87be1e155d67f43419ee9af260a6a8be9178d3b64cb30256a"
+    },
+    {
+      "file": "images/pic01.jpg",
+      "hash": "4bfc57716ed5813de6f31a2cd8a057ead16f1ec01de454e47787790f0db8b305"
+    },
+    {
+      "file": "images/pic02.jpg",
+      "hash": "42c5ebb750ffa74775847be25c907c507a5e34f7eb065865c312563850ff933f"
+    },
+    {
+      "file": "images/pic03.jpg",
+      "hash": "ba4b02fa9677ea56874d7d47f3546c6db20672a558a703be3125e2df1818084e"
+    },
+    {
+      "file": "images/pic04.jpg",
+      "hash": "b1d1e3708521d2056e01b3d0a69b96a362aba8e1d4fe2151bc4b1548ffc5792c"
+    },
+    {
+      "file": "images/pic05.jpg",
+      "hash": "4c330ddbdc63f650fa0a7b0c5b0911da0975ba8532efd4b5d6ebbdcbbdedbbde"
+    },
+    {
+      "file": "images/pic06.jpg",
+      "hash": "bde771d3ea925e4a17b4a8900ec9d30621d81cf7bb4c8b6285dfbbca53f7de47"
+    },
+    {
+      "file": "images/pic07.jpg",
+      "hash": "c09bb3353a5b77fa1a555b632ea72b0c1f803b0600001ae2ac3ef16072f75208"
+    },
+    {
+      "file": "images/pic08.jpg",
+      "hash": "ee31340921c819f345e4f1627379873361c3936ab62e61a72e7f7b7611896672"
+    },
+    {
+      "file": "images/pic09.jpg",
+      "hash": "a36ab31e63e6bdbba05ca877a99807e3419adac05a03d734a506011e9ca2e9b4"
+    },
+    {
+      "file": "images/pic10.jpg",
+      "hash": "46a78d73525ba81b01248ec7b29c2983b1622b8e3cdd27a0e5f2e11c99a95405"
+    },
+    {
+      "file": "images/pic11.jpg",
+      "hash": "058b56d7e454aa98a75c31bb7c738dde7bf5ff8fc69ae4401d55fd4bc3d987c9"
+    },
+    {
+      "file": "index.html",
+      "hash": "dc9590288d9b7570dbbbdfca4902835b8220442ed1f513b23ce40f8deb6ce1d7"
+    },
+    {
+      "file": "landing.html",
+      "hash": "5b3f69175376b4414cd7466b9b282900bb43943519a130b83fcac56e9fae454b"
+    }
+  ],
+  "fileCount": 76,
+  "bundleHash": "0724284031e0dd36ab32f33cf031cfd3616d079904edbf2f46b4e8026fed0bf0",
+  "licenseSnippet": "Creative Commons Attribution 3.0 Unported\r\nhttp://creativecommons.org/licenses/by/3.0/\r\n\r\nLicense\r\n\r\nTHE WORK (AS DEFINED BELOW) IS PROVIDED UNDER THE TERMS OF THIS CREATIVE COMMONS PUBLIC LICENSE (\"CCPL\" OR \"LICENSE\"). THE WORK IS PROTECTED BY COPYRIGHT AND/OR OTHER APPLICABLE LAW. ANY USE OF THE WORK OTHER THAN AS AUTHORIZED UNDER THIS LICENSE OR COPYRIGHT LAW IS PROHIBITED.\r\n\r\nBY EXERCISING ANY",
+  "shots": {
+    "desktop": "/media/discovered/html5up-forty-1440.png",
+    "mobile": "/media/discovered/html5up-forty-390.png"
+  }
+}
