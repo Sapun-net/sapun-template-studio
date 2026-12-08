@@ -65,8 +65,8 @@
         "license": "CC BY 3.0"
       },
       "style": "bold",
-      "notes": "Заголовок в две строки крупным кеглем, лид под ним и одна кнопка-действие. Без изображения: весь вес на типографике.",
-      "html": "<div id=\"intro\">\n  <h1>Порядок<br />\n  вместо ручной работы</h1>\n  <p>Заявки, коммерческие предложения и напоминания в одной цепочке.<br />\n  Черновик готовит система, решение принимает человек.</p>\n  <ul class=\"actions\">\n    <li><a href=\"#\" class=\"button icon solid solo fa-arrow-down scrolly\">Смотреть услуги</a></li>\n  </ul>\n</div>"
+      "notes": "Крупный заголовок в две строки на фоне фотографии, лид и кнопка. Вся композиция держится на типографике и контрасте с фоном; фон — собственный материал SAPUN вместо фотографии шаблона.",
+      "html": "<div style=\"background-image:linear-gradient(rgba(12,14,16,.62),rgba(12,14,16,.62)),url('/media/professional/assets/hero-room.jpg');background-size:cover;background-position:center;background-repeat:no-repeat\">\n  <div id=\"intro\">\n    <h1>Порядок<br />\n    вместо ручной работы</h1>\n    <p>Заявки, коммерческие предложения и напоминания в одной цепочке.<br />\n    Черновик готовит система, решение принимает человек.</p>\n    <ul class=\"actions\">\n      <li><a href=\"#\" class=\"button icon solid solo fa-arrow-down scrolly\">Смотреть услуги</a></li>\n    </ul>\n  </div>\n</div>"
     }
   ]
 }

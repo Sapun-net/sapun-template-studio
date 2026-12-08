@@ -1,0 +1,3 @@
+/* Gallery specimen: the template wrapper is full-viewport by default; for a
+   section preview it must be exactly as tall as its content. */
+#wrapper { min-height: 0 !important; }

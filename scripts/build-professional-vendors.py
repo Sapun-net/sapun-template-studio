@@ -87,15 +87,17 @@ add('heroes', {
     'title': 'Крупный заголовок на всю ширину',
     'source': {**MASSIVELY, 'file': 'massively/index.html'},
     'style': 'bold',
-    'notes': 'Заголовок в две строки крупным кеглем, лид под ним и одна кнопка-действие. Без изображения: весь вес на типографике.',
-    'html': '''<div id="intro">
-  <h1>Порядок<br />
-  вместо ручной работы</h1>
-  <p>Заявки, коммерческие предложения и напоминания в одной цепочке.<br />
-  Черновик готовит система, решение принимает человек.</p>
-  <ul class="actions">
-    <li><a href="#" class="button icon solid solo fa-arrow-down scrolly">Смотреть услуги</a></li>
-  </ul>
+    'notes': 'Крупный заголовок в две строки на фоне фотографии, лид и кнопка. Вся композиция держится на типографике и контрасте с фоном; фон — собственный материал SAPUN вместо фотографии шаблона.',
+    'html': '''<div style="background-image:linear-gradient(rgba(12,14,16,.62),rgba(12,14,16,.62)),url('/media/professional/assets/hero-room.jpg');background-size:cover;background-position:center;background-repeat:no-repeat">
+  <div id="intro">
+    <h1>Порядок<br />
+    вместо ручной работы</h1>
+    <p>Заявки, коммерческие предложения и напоминания в одной цепочке.<br />
+    Черновик готовит система, решение принимает человек.</p>
+    <ul class="actions">
+      <li><a href="#" class="button icon solid solo fa-arrow-down scrolly">Смотреть услуги</a></li>
+    </ul>
+  </div>
 </div>''',
 })
 
@@ -216,10 +218,10 @@ add('texts', {
 # ---------------------------------------------------------------- pricing
 
 CARD = '''<div class="col-lg-6 col-xl-{col}">
-  <div class="card mb-5 mb-xl-0">
-    <div class="card-body p-5">
-      <div class="small text-uppercase fw-bold text-muted">{kicker}</div>
-      <div class="mb-3"><span class="display-6 fw-bold">{price}</span></div>
+  <div class="card mb-5 mb-xl-0 h-100">
+    <div class="card-body p-{pad} d-flex flex-column">
+      <div class="small text-uppercase fw-bold text-muted text-nowrap">{kicker}</div>
+      <div class="mb-3"><span class="{price_cls} fw-bold text-nowrap">{price}</span></div>
       <ul class="list-unstyled mb-4">
         <li class="mb-2"><i class="bi bi-check text-primary"></i>{a}</li>
         <li class="mb-2"><i class="bi bi-check text-primary"></i>{b}</li>
@@ -227,7 +229,7 @@ CARD = '''<div class="col-lg-6 col-xl-{col}">
         <li class="mb-2 text-muted"><i class="bi bi-x"></i>{d}</li>
         <li class="text-muted"><i class="bi bi-x"></i>{e}</li>
       </ul>
-      <div class="d-grid"><a class="btn btn-outline-dark" href="#">{cta}</a></div>
+      <div class="d-grid mt-auto"><a class="btn btn-outline-dark" href="#">{cta}</a></div>
     </div>
   </div>
 </div>'''
@@ -240,22 +242,25 @@ TIERS = [
 ]
 
 
-def cards(cols, count):
+def cards(cols, count, dense=False):
     out = []
     for kicker, price, a, b, c, d, e, cta in TIERS[:count]:
-        out.append(CARD.format(col=cols, kicker=kicker, price=price, a=a, b=b, c=c, d=d, e=e, cta=cta))
+        out.append(CARD.format(col=cols, kicker=kicker, price=price, a=a, b=b, c=c, d=d, e=e, cta=cta,
+                               pad='4' if dense else '5',
+                               price_cls='fs-2' if dense else 'display-6'))
     return '\n'.join(out)
 
 
 def pricing(three):
+    gutter = 'gx-5' if three else 'gx-3'
     return f'''<section class="bg-light py-5">
-  <div class="container px-5 my-5">
+  <div class="container px-4 my-5">
     <div class="text-center mb-5">
       <h1 class="fw-bolder">Форматы работы</h1>
       <p class="lead fw-normal text-muted mb-0">Стоимость и условия обсуждаются после разбора процесса</p>
     </div>
-    <div class="row gx-5 justify-content-center">
-{cards('4' if three else '3', 3 if three else 4)}
+    <div class="row {gutter} justify-content-center align-items-stretch">
+{cards('4' if three else '3', 3 if three else 4, dense=not three)}
     </div>
   </div>
 </section>'''
