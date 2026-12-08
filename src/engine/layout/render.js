@@ -29,11 +29,22 @@ export function loadPattern(slug, name) {
   const safe = String(name || '').replace(/[^a-z0-9-]/gi, '');
   const dir = path.join(brandDir(slug), 'sections', safe);
   if (!dir.startsWith(LIBRARY_DIR) || !fs.existsSync(path.join(dir, 'section.json'))) throw new Error(`Паттерн ${name} не найден`);
+  const variantsDir = path.join(dir, 'variants');
+  const variants = {};
+  if (fs.existsSync(variantsDir)) {
+    for (const file of fs.readdirSync(variantsDir).filter((f) => f.endsWith('.html'))) {
+      variants[file.replace(/\.html$/, '')] = fs.readFileSync(path.join(variantsDir, file), 'utf8');
+    }
+  }
+  const defaultHtml = fs.existsSync(path.join(dir, 'section.html'))
+    ? fs.readFileSync(path.join(dir, 'section.html'), 'utf8')
+    : Object.values(variants)[0] || '';
   return {
     slug: safe,
     dir,
     manifest: JSON.parse(fs.readFileSync(path.join(dir, 'section.json'), 'utf8')),
-    html: fs.readFileSync(path.join(dir, 'section.html'), 'utf8'),
+    html: defaultHtml,
+    variants,
     css: fs.readFileSync(path.join(dir, 'section.css'), 'utf8'),
   };
 }
@@ -92,9 +103,25 @@ function renderSlot(name, value) {
   if (name === 'items') {
     const arr = Array.isArray(value) ? value : [];
     return arr.map((it) => `<article class="de-card">
+      ${it.label ? `<p class="de-card__label">${esc(it.label)}</p>` : ''}
       <h3 class="de-h3">${esc(it.title)}</h3>
       <p>${esc(it.body || '')}</p>
+      ${it.meta ? `<p class="de-card__meta">${esc(it.meta)}</p>` : ''}
     </article>`).join('');
+  }
+  if (name === 'stats') {
+    const arr = Array.isArray(value) ? value : [];
+    return arr.map((it) => `<div class="de-stat">
+      <div class="de-stat__value">${esc(it.value)}</div>
+      <div class="de-stat__label">${esc(it.label || '')}</div>
+    </div>`).join('');
+  }
+  if (name === 'steps') {
+    const arr = Array.isArray(value) ? value : [];
+    return arr.map((step, i) => `<li class="de-step">
+      <span class="de-step__n">${String(i + 1).padStart(2, '0')}</span>
+      <span class="de-step__text">${esc(typeof step === 'string' ? step : step.title)}</span>
+    </li>`).join('');
   }
   if (name === 'media') {
     return value === 'placeholder' ? mediaPlaceholder() : `<img src="${esc(value)}" alt="">`;
@@ -103,7 +130,7 @@ function renderSlot(name, value) {
 }
 
 export function renderSection(pattern, content, variant) {
-  let html = pattern.html;
+  let html = pattern.variants?.[variant] || pattern.html;
   const values = { ...content, variant };
   html = html.replace(/\{\{#(\w+)\}\}([\s\S]*?)\{\{\/\1\}\}/g, (_, key, body) => {
     const v = values[key];

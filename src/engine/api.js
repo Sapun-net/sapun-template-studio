@@ -3,6 +3,8 @@ import { RULESET_VERSION } from './inspector/rules.js';
 import { runInspector, captureBaselines } from './inspector/run.js';
 import { buildComposition } from './layout/engine.js';
 import { comparePages } from './compare.js';
+import { buildGallery } from './gallery.js';
+import { libraryMeasures, measurePageBlocks, renderPlanCss, writePlanToWorktree } from './apply.js';
 import { listContent } from './layout/render.js';
 import { saveComparison, listComparisons } from './store.js';
 import { syncBrandLibrary, approveItem, verifyLibrary, ensureBrandShareLocked } from './library.js';
@@ -62,6 +64,12 @@ export async function handleEngineApi({ req, res, pathname, searchParams, json, 
     return true;
   }
 
+  if (pathname === '/api/engine/library/gallery' && req.method === 'GET') {
+    const slug = new URL(req.url, 'http://x').searchParams.get('brand') || 'sapun';
+    try { json(res, 200, buildGallery(slug)); } catch (err) { json(res, 409, { error: err.message }); }
+    return true;
+  }
+
   if (pathname === '/api/engine/library/verify' && req.method === 'GET') {
     try { json(res, 200, verifyLibrary(searchParams.get('brand') || 'sapun')); } catch (err) { json(res, 409, { error: err.message }); }
     return true;
@@ -97,7 +105,9 @@ export async function handleEngineApi({ req, res, pathname, searchParams, json, 
 
   const approveMatch = pathname.match(/^\/api\/library\/items\/([^/]+)\/approve$/);
   if (approveMatch && req.method === 'POST') {
-    try { json(res, 200, { item: approveItem(approveMatch[1]) }); } catch (err) { json(res, 409, { error: err.message }); }
+    const body = await readBody(req);
+    const kind = body.kind === 'owner' ? 'owner' : 'test';
+    try { json(res, 200, { item: approveItem(approveMatch[1], { kind }) }); } catch (err) { json(res, 409, { error: err.message }); }
     return true;
   }
 
@@ -124,7 +134,7 @@ export async function handleEngineApi({ req, res, pathname, searchParams, json, 
 
   /* ---------- project-scoped ---------- */
 
-  const projectMatch = pathname.match(/^\/api\/projects\/([^/]+)\/(site|inspector|baseline|composition|compare)(\/.*)?$/);
+  const projectMatch = pathname.match(/^\/api\/projects\/([^/]+)\/(site|inspector|baseline|composition|compare|apply)(\/.*)?$/);
   if (!projectMatch) return false;
   const project = getProject(projectMatch[1]);
   if (!project) { json(res, 404, { error: 'Проект не найден' }); return true; }
@@ -188,7 +198,10 @@ export async function handleEngineApi({ req, res, pathname, searchParams, json, 
         const result = await runInspector({
           auditId, projectId, baseUrl: site.baseUrl,
           routes, widths: widths.length ? widths : [1440, 390], locales: locales.length ? locales : ['en'],
-          brand, onProgress: progress,
+          brand,
+          screenshots: body.screenshots !== false,
+          regression: body.regression !== false,
+          onProgress: progress,
         });
         return { auditId, summary: result.summary };
       });
@@ -209,6 +222,44 @@ export async function handleEngineApi({ req, res, pathname, searchParams, json, 
       const job = startJob('baseline', async (progress) => {
         const result = await captureBaselines({ projectId, baseUrl: site.baseUrl, routes, widths, locales, kind, onProgress: progress });
         return { saved: result.saved.length, kind: result.kind };
+      });
+      json(res, 202, { jobId: job.id });
+      return true;
+    }
+  }
+
+  if (area === 'apply') {
+    if (req.method === 'POST') {
+      const body = await readBody(req);
+      const site = getClientSite(projectId);
+      const repoPath = String(body.repoPath || site?.repoPath || '').trim();
+      const url = String(body.url || (site?.baseUrl ? new URL(body.route || '/ru/services', site.baseUrl).toString() : '')).trim();
+      const route = String(body.route || '/ru/services');
+      if (!repoPath || !url) { json(res, 400, { error: 'Нужны worktree и адрес страницы' }); return true; }
+      if (!fs.existsSync(path.join(repoPath, 'src', 'app', 'globals.css'))) {
+        json(res, 400, { error: `В ${repoPath} нет Next-приложения (src/app/globals.css)` });
+        return true;
+      }
+      const brandSlug = body.brand || project.brand_id || 'sapun';
+      const job = startJob('apply', async () => {
+        const measures = libraryMeasures(brandSlug);
+        const measured = await measurePageBlocks({ url, measures, locale: String(body.locale || 'ru') });
+        const css = renderPlanCss({
+          route,
+          decisions: measured.decisions,
+          source: `${brandSlug}: меры библиотеки ${measures.join('/')}em`,
+        });
+        if (!body.dryRun) writePlanToWorktree({ repoPath, css });
+        return {
+          route, url, repoPath,
+          measures,
+          decisions: measured.decisions.map((d) => ({
+            selector: d.selector, role: d.role, chars: d.chars,
+            current: d.current, chosen: d.chosen,
+          })),
+          css,
+          written: !body.dryRun,
+        };
       });
       json(res, 202, { jobId: job.id });
       return true;
@@ -246,7 +297,7 @@ export async function handleEngineApi({ req, res, pathname, searchParams, json, 
     if (req.method === 'GET' && !rest) {
       let content = [];
       try { content = listContent(project.brand_id || 'sapun'); } catch { content = []; }
-      json(res, 200, { content, brands: listBrands() });
+      json(res, 200, { content, brands: listBrands(), site: getClientSite(projectId) });
       return true;
     }
     if (req.method === 'GET' && rest === '/plans') {

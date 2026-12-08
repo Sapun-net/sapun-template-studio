@@ -1,0 +1,35 @@
+/* Вводный блок раздела. Ключевое отличие от прежней библиотеки:
+   мера набора зависит от варианта, а не задана всем абзацам одинаково. */
+.de-intro { padding: 72px 0 56px; }
+
+.de-intro__grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  column-gap: 32px;
+  align-items: start;
+}
+.de-intro__eyebrow { grid-column: 1 / -1; grid-row: 1; }
+.de-intro__heading { grid-column: 1 / 6; grid-row: 2; margin-bottom: 0; }
+.de-intro__body {
+  grid-column: 7 / 13; grid-row: 2;
+  max-width: var(--de-measure-copy);
+  margin-top: 4px;
+}
+
+.de-intro--below .de-intro__body { margin-top: var(--de-s5); max-width: var(--de-measure-lede); }
+
+.de-intro--centered .de-intro__center {
+  display: flex; flex-direction: column; align-items: center; text-align: center;
+}
+.de-intro--centered .de-h2 { max-width: 18ch; }
+.de-intro--centered .de-intro__body { max-width: var(--de-measure-copy); margin-top: var(--de-s4); }
+
+@media (max-width: 1023px) {
+  .de-intro__grid { display: block; }
+  .de-intro__heading { margin-bottom: var(--de-s4); }
+  .de-intro__body { max-width: var(--de-measure-lede); }
+}
+
+@media (max-width: 767px) {
+  .de-intro { padding: 48px 0 40px; }
+}

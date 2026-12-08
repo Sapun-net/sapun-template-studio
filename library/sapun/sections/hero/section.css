@@ -1,0 +1,40 @@
+/* Первый экран. Пропорции 1.02 / .98 повторяют PageHero рабочего сайта,
+   чтобы шапка библиотеки и живая страница выглядели как одна система. */
+.de-hero { padding: 80px 0 72px; background: var(--de-surface); }
+
+.de-hero--split .de-hero__inner {
+  display: grid;
+  grid-template-columns: 1.02fr .98fr;
+  gap: 64px;
+  align-items: center;
+}
+
+.de-hero__text { max-width: 560px; }
+.de-hero .de-h1 { margin-bottom: var(--de-s5); }
+.de-hero__lede { max-width: var(--de-measure-lede); font-size: 18px; }
+.de-hero__note { margin-top: var(--de-s5); }
+
+.de-hero__aside { min-width: 0; }
+.de-hero__media {
+  border: 1px solid var(--de-line);
+  border-radius: var(--de-r4);
+  background: var(--de-muted);
+  padding: 18px;
+  overflow: hidden;
+}
+.de-hero__media img, .de-hero__media svg { border-radius: var(--de-r3); }
+
+.de-hero--stacked .de-hero__inner { max-width: 860px; }
+.de-hero--stacked .de-h1 { max-width: 15ch; }
+.de-hero--stacked .de-hero__lede { max-width: var(--de-measure-lede); }
+
+@media (max-width: 1023px) {
+  .de-hero--split .de-hero__inner { grid-template-columns: 1fr; gap: 40px; }
+  .de-hero__text { max-width: none; }
+}
+
+@media (max-width: 767px) {
+  .de-hero { padding: 48px 0 44px; }
+  .de-hero .de-h1 { font-size: 34px; }
+  .de-hero__lede { font-size: 17px; }
+}

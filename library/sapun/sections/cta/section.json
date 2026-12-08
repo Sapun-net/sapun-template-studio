@@ -1,0 +1,86 @@
+{
+  "slug": "cta",
+  "kind": "section",
+  "version": 2,
+  "title": "Финальный призыв: что сделать дальше",
+  "intent": "Закрыть страницу одним действием. Рядом — короткая последовательность шагов, чтобы решение не выглядело прыжком в неизвестность.",
+  "slots": {
+    "eyebrow": {
+      "required": false,
+      "max_lines": 1
+    },
+    "heading": {
+      "required": true,
+      "max_lines": 3
+    },
+    "body": {
+      "required": true,
+      "max_lines": 4,
+      "max_paragraphs": 2
+    },
+    "actions": {
+      "required": true,
+      "max_items": 2
+    },
+    "steps": {
+      "required": false,
+      "min_items": 2,
+      "max_items": 4
+    }
+  },
+  "variants": [
+    {
+      "id": "split",
+      "title": "Текст и шаги",
+      "measure": {
+        "body": "32em"
+      },
+      "use_when": "Есть последовательность шагов: панель справа снимает неопределённость."
+    },
+    {
+      "id": "centered",
+      "title": "По центру",
+      "measure": {
+        "body": "34em"
+      },
+      "use_when": "Шагов нет, достаточно заголовка и действия."
+    }
+  ],
+  "fallbacks": [],
+  "locales": [
+    "ru",
+    "en"
+  ],
+  "source": {
+    "references": [
+      {
+        "label": "SAPUN CTASection",
+        "url": "https://github.com/Sapun-net/sapun/blob/main/src/components/sapun-visuals.tsx",
+        "what": "Заголовок, описание, действие и панель шагов; тёмные и светлые варианты."
+      },
+      {
+        "label": "CTA Gallery",
+        "url": "https://cta.gallery/",
+        "what": "Один призыв на блок, рядом — краткое объяснение шагов."
+      }
+    ]
+  },
+  "example": {
+    "eyebrow": "Следующий шаг",
+    "heading": "Опишите задачу — вернёмся с планом.",
+    "body": [
+      "Достаточно одного сообщения: что происходит сейчас и где теряется время."
+    ],
+    "actions": [
+      {
+        "label": "Рассказать о задаче",
+        "style": "primary"
+      }
+    ],
+    "steps": [
+      "Сообщение о задаче",
+      "Разбор процесса",
+      "План автоматизации"
+    ]
+  }
+}

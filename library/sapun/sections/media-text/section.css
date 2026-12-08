@@ -1,0 +1,40 @@
+/* Медиа и текст. Пропорции 7/5 взяты у ServiceDetail рабочего сайта. */
+.de-media { padding: 72px 0; }
+.de-media__inner {
+  display: grid;
+  grid-template-columns: 7fr 5fr;
+  gap: 56px;
+  align-items: center;
+}
+.de-media--left .de-media__figure { order: 1; }
+.de-media--left .de-media__text { order: 2; }
+.de-media--right .de-media__figure { order: 2; }
+.de-media--right .de-media__text { order: 1; }
+
+.de-media__figure {
+  margin: 0;
+  border: 1px solid var(--de-line);
+  border-radius: var(--de-r3);
+  background: var(--de-muted);
+  padding: 16px;
+  overflow: hidden;
+}
+.de-media__figure img, .de-media__figure svg { display: block; width: 100%; height: auto; border-radius: var(--de-r2); }
+
+.de-media__body { max-width: var(--de-measure-narrow); }
+.de-media__bullets { margin-top: var(--de-s4); max-width: var(--de-measure-narrow); }
+
+.de-media--stacked .de-media__inner { grid-template-columns: 1fr; gap: 32px; }
+.de-media--stacked .de-media__body { max-width: var(--de-measure-lede); }
+
+@media (max-width: 1023px) {
+  .de-media__inner { grid-template-columns: 1fr; gap: 28px; }
+  .de-media--left .de-media__figure, .de-media--right .de-media__figure { order: 1; }
+  .de-media--left .de-media__text, .de-media--right .de-media__text { order: 2; }
+  .de-media__body { max-width: var(--de-measure-lede); }
+}
+
+@media (max-width: 767px) {
+  .de-media { padding: 48px 0; }
+  .de-media__figure { padding: 10px; }
+}

@@ -19,15 +19,16 @@ const CLASS_RANK = { defect: 0, deviation: 1, recommendation: 2 };
 
 /** Cookie banners are chrome, not page layout: dismiss them before measuring. */
 async function dismissConsent(page) {
-  const labels = /^(Отклонить|Принять|Разрешить|Reject|Decline|Deny|Accept all|Accept)$/i;
   try {
-    const buttons = page.locator('button, [role="button"]');
-    const count = Math.min(await buttons.count(), 40);
-    for (let i = 0; i < count; i++) {
-      const text = (await buttons.nth(i).innerText().catch(() => '')).trim();
-      if (labels.test(text)) { await buttons.nth(i).click({ timeout: 2000 }).catch(() => {}); break; }
-    }
-    await page.waitForTimeout(250);
+    const clicked = await page.evaluate(() => {
+      const labels = /^(Отклонить|Принять|Разрешить|Reject|Decline|Deny|Accept all|Accept)$/i;
+      const candidates = [...document.querySelectorAll('button, [role="button"]')].slice(0, 60);
+      const hit = candidates.find((el) => labels.test((el.textContent || '').trim()));
+      if (!hit) return false;
+      hit.click();
+      return true;
+    });
+    if (clicked) await page.waitForTimeout(250);
   } catch { /* no banner */ }
 }
 
@@ -109,7 +110,7 @@ async function cropFinding(page, finding, file) {
 /**
  * Audit an existing site read-only. Never writes to the target.
  */
-export async function runInspector({ auditId, projectId, baseUrl, routes, widths = [1440, 390], locales = ['en'], brand = null, maxCrops = 80, onProgress = () => {} }) {
+export async function runInspector({ auditId, projectId, baseUrl, routes, widths = [1440, 390], locales = ['en'], brand = null, maxCrops = 80, screenshots = true, regression = true, onProgress = () => {} }) {
   const auditDir = ensureDir(path.join(MEDIA_DIR, 'audits', auditId));
   const shotsDir = ensureDir(path.join(auditDir, 'shots'));
   const cropsDir = ensureDir(path.join(auditDir, 'crops'));
@@ -164,11 +165,13 @@ export async function runInspector({ auditId, projectId, baseUrl, routes, widths
             findings.push(...cellFindings);
             cell.findings = cellFindings.length;
 
-            const shot = path.join(shotsDir, `${safeName(route)}-${locale}-${width}.png`);
-            await page.screenshot({ path: shot, fullPage: width >= 1024, timeout: 30000, animations: 'disabled', caret: 'hide' }).catch(() => {});
-            cell.screenshot = shot;
+            const shot = screenshots ? path.join(shotsDir, `${safeName(route)}-${locale}-${width}.png`) : '';
+            if (screenshots) {
+              await page.screenshot({ path: shot, fullPage: width >= 1024, timeout: 30000, animations: 'disabled', caret: 'hide' }).catch(() => {});
+              cell.screenshot = shot;
+            }
 
-            if (width >= 1024) {
+            if (regression && width >= 1024) {
               const baseline = getBaseline(projectId, 'production_start', route, width, locale);
               if (baseline?.mediaPath && fs.existsSync(baseline.mediaPath) && fs.existsSync(shot)) {
                 const diff = diffPng(baseline.mediaPath, shot);

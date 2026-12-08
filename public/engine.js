@@ -333,10 +333,27 @@ export function createEngine(ui) {
       mount.scrollIntoView({ behavior: 'smooth' });
     }));
 
-    document.querySelectorAll('[data-approve]').forEach((b) => b.addEventListener('click', async () => {
-      if (!confirm('Утвердить компонент? Будут зафиксированы хеши всех файлов. Изменение потребует нового утверждения.')) return;
+    document.querySelectorAll('[data-test-approve]').forEach((b) => b.addEventListener('click', async () => {
+      if (!confirm('Тестовое утверждение: компонент фиксируется для проверки, но НЕ считается утверждённым владельцем и не попадает в утверждённую сборку. Продолжить?')) return;
       try {
-        await api(`/api/library/items/${b.dataset.approve}/approve`, { method: 'POST', body: {} });
+        await api(`/api/library/items/${b.dataset.testApprove}/approve`, { method: 'POST', body: { kind: 'test' } });
+        toast('Зафиксировано тестовое утверждение');
+        renderLibrary(project);
+      } catch (err) { toast(err.message, true); }
+    }));
+
+    document.querySelectorAll('[data-owner-approve]').forEach((b) => b.addEventListener('click', async () => {
+      if (!confirm('Утверждение владельцем: фиксируются хеши всех файлов и общие токены бренда. Любое последующее изменение потребует нового утверждения. Подтвердить?')) return;
+      try {
+        await api(`/api/library/items/${b.dataset.ownerApprove}/approve`, { method: 'POST', body: { kind: 'owner' } });
+        toast('Компонент утверждён владельцем');
+        renderLibrary(project);
+      } catch (err) { toast(err.message, true); }
+    }));
+
+    document.querySelectorAll('[data-approve-legacy]').forEach((b) => b.addEventListener('click', async () => {
+      try {
+        await api(`/api/library/items/${b.dataset.approveLegacy}/approve`, { method: 'POST', body: {} });
         toast('Компонент утверждён');
         renderLibrary(project);
       } catch (err) { toast(err.message, true); }
@@ -357,18 +374,27 @@ export function createEngine(ui) {
   }
 
   function libCard(item) {
-    const status = item.status === 'locked' ? badge('утверждён', 'accent') : item.status === 'drift' ? badge('расхождение', 'danger') : badge('черновик', 'warn');
+    const status = item.status === 'approved' ? badge('утверждён владельцем', 'ok')
+      : item.status === 'test' ? badge('тестовое утверждение', 'warn')
+      : item.status === 'drift' ? badge('изменён после утверждения', 'danger')
+      : badge('черновик', 'warn');
     const m = item.manifest || {};
     const slots = Object.keys(m.slots || {}).length;
+    const variants = (m.variants || []).map((v) => v.id);
+    const approved = item.status === 'approved';
+    const testOnly = item.status === 'test';
     return `<article class="panel panel-pad lib-card">
       <div class="row-between"><div class="kicker muted">${esc(item.kind)}</div>${status}</div>
       <h3 style="margin:8px 0 4px">${esc(m.title || item.slug)}</h3>
-      <p class="muted" style="margin:0 0 10px">${slots} слотов · v${item.version} · <span class="mono">${esc((item.contentHash || '').slice(0, 10))}</span></p>
-      ${m.adaptations ? `<div class="chip-row" style="margin-bottom:10px">${m.adaptations.map((a) => `<span class="badge">${esc(a.id)}</span>`).join('')}</div>` : ''}
+      <p class="muted" style="margin:0 0 10px">${slots} слотов · ${variants.length} варианта · v${item.version} · <span class="mono">${esc((item.contentHash || '').slice(0, 10))}</span></p>
+      ${variants.length ? `<div class="chip-row" style="margin-bottom:10px">${variants.map((v) => `<span class="badge">${esc(v)}</span>`).join('')}</div>` : ''}
+      ${testOnly ? '<p class="muted" style="margin:0 0 10px">Проверено на стенде, но не утверждено владельцем: в утверждённую сборку не попадает.</p>' : ''}
       <div class="row-gap">
         <button class="btn btn-ghost btn-sm" data-preview="${esc(item.id)}">Предпросмотр</button>
-        <button class="btn ${item.status === 'locked' ? 'btn-ghost' : 'btn-accent'} btn-sm" data-approve="${esc(item.id)}" ${item.status === 'locked' ? 'disabled' : ''}>${item.status === 'locked' ? 'Утверждён' : 'Утвердить'}</button>
+        <button class="btn btn-ghost btn-sm" data-test-approve="${esc(item.id)}" ${approved ? 'disabled' : ''}>Тестовое утверждение</button>
+        <button class="btn ${approved ? 'btn-ghost' : 'btn-accent'} btn-sm" data-owner-approve="${esc(item.id)}" ${approved ? 'disabled' : ''}>${approved ? 'Утверждён владельцем' : 'Утвердить как владелец'}</button>
       </div>
+      ${m.source?.references?.length ? `<p class="muted" style="margin:10px 0 0;font-size:12px">Референсы: ${m.source.references.map((r) => esc(r.label)).join(' · ')}</p>` : ''}
     </article>`;
   }
 
@@ -395,11 +421,48 @@ export function createEngine(ui) {
         <div class="row-gap" style="margin-top:12px"><button class="btn btn-accent" id="comp-run">Собрать и измерить</button></div>
         <div id="comp-progress" style="margin-top:12px"></div>
       </section>
+
+      <section class="panel panel-pad" style="margin-top:16px">
+        <div class="kicker muted">Применить композицию к действующей странице</div>
+        <p class="muted" style="margin:6px 0 12px">Меры берутся из вариантов библиотеки. План измеряет реальные абзацы страницы и пишет CSS в изолированный worktree — содержание, разметка и скрипты не меняются.</p>
+        <div class="grid-2">
+          <label>Worktree<input class="input" id="apply-repo" value="${esc(data.site?.repoPath || '')}" placeholder="/Users/oleg/Developer/sapun-de-services"></label>
+          <label>Адрес страницы<input class="input" id="apply-url" value="${esc(data.site ? `${data.site.baseUrl}/ru/services` : '')}" placeholder="http://127.0.0.1:3105/ru/services"></label>
+        </div>
+        <div class="row-gap" style="margin-top:12px">
+          <button class="btn btn-ghost" id="apply-dry">Только измерить</button>
+          <button class="btn btn-accent" id="apply-run">Измерить и применить</button>
+        </div>
+        <div id="apply-progress" style="margin-top:10px"></div>
+        <div id="apply-result" style="margin-top:12px"></div>
+      </section>
       <div id="comp-result" style="margin-top:18px"></div>
       ${plans.length ? `<div style="margin-top:24px"><div class="kicker muted" style="margin-bottom:8px">Последние планы</div><div class="chip-row">${plans.map((p) => `<button class="chip" data-plan="${esc(p.previewUrl)}">${fmtDate(p.createdAt)} · ${esc(p.chain.map((c) => c.pattern).join(' → '))}</button>`).join('')}</div></div>` : ''}
     `);
 
     document.querySelectorAll('[data-plan]').forEach((b) => b.addEventListener('click', () => window.open(b.dataset.plan, '_blank')));
+
+    async function runApply(dryRun) {
+      const mount = document.querySelector('#apply-progress');
+      const out = document.querySelector('#apply-result');
+      const repoPath = document.querySelector('#apply-repo').value.trim();
+      const url = document.querySelector('#apply-url').value.trim();
+      mount.innerHTML = '<div class="job-line"><span class="spinner-sm"></span> измеряю реальные абзацы…</div>';
+      out.innerHTML = '';
+      try {
+        const { jobId } = await api(`/api/projects/${project.id}/apply`, { method: 'POST', body: { repoPath, url, route: '/ru/services', dryRun } });
+        pollJob(jobId, mount, (result) => {
+          mount.innerHTML = `<div class="notice notice-ok">План ${dryRun ? 'измерен' : 'применён'}: ${result.decisions.length} блоков · меры ${esc(result.measures.join(' / '))}em${result.written ? ` · записан <span class="mono">design-engine.plan.css</span>` : ''}</div>`;
+          out.innerHTML = `<table class="mini-table"><thead><tr><th>Роль</th><th>Было</th><th>Стало</th><th>Строк</th><th>Символов в строке</th></tr></thead><tbody>${result.decisions.map((d) => `<tr><td>${esc(d.role)}</td><td>${d.current.width}px · ${d.current.em}em</td><td>${d.chosen.px}px · ${d.chosen.em}em</td><td>${d.chosen.lines}</td><td>${d.chosen.charsPerLine}</td></tr>`).join('')}</tbody></table>`;
+        });
+      } catch (err) { mount.innerHTML = `<div class="notice notice-danger">${esc(err.message)}</div>`; }
+    }
+
+    document.querySelector('#apply-dry')?.addEventListener('click', () => runApply(true));
+    document.querySelector('#apply-run')?.addEventListener('click', () => {
+      if (!confirm('Записать план в worktree? Изменятся только CSS-меры, production не затрагивается.')) return;
+      runApply(false);
+    });
 
     document.querySelector('#comp-run').addEventListener('click', async () => {
       const mount = document.querySelector('#comp-progress');

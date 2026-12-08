@@ -1,0 +1,33 @@
+/* Финальный призыв. Тёмная панель шагов — тот же приём, что в CTASection сайта. */
+.de-cta { padding: 80px 0; }
+.de-cta--split .de-cta__inner {
+  display: grid;
+  grid-template-columns: 6fr 5fr;
+  gap: 56px;
+  align-items: center;
+}
+.de-cta__body { max-width: var(--de-measure-copy); margin-top: var(--de-s4); }
+.de-cta__panel {
+  background: var(--de-fg);
+  color: #fff;
+  border-radius: var(--de-r4);
+  padding: 32px 28px;
+}
+.de-cta__steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 18px; }
+.de-cta__panel .de-step__text { color: #fff; font-size: 16px; }
+.de-cta__panel .de-step__n { color: rgba(255, 255, 255, .55); }
+.de-cta__panel .de-step { border-bottom: 1px solid rgba(255, 255, 255, .14); padding-bottom: 18px; }
+.de-cta__panel .de-step:last-child { border-bottom: 0; padding-bottom: 0; }
+
+.de-cta--centered .de-cta__center { display: flex; flex-direction: column; align-items: center; text-align: center; }
+.de-cta--centered .de-h2 { max-width: 20ch; }
+.de-cta--centered .de-cta__body { max-width: var(--de-measure-copy); }
+.de-cta--centered .de-actions { justify-content: center; }
+
+@media (max-width: 1023px) {
+  .de-cta--split .de-cta__inner { grid-template-columns: 1fr; gap: 32px; }
+}
+@media (max-width: 767px) {
+  .de-cta { padding: 48px 0; }
+  .de-cta__panel { padding: 24px 20px; }
+}

@@ -698,3 +698,8 @@ body.viewer-open { overflow: hidden; }
 .table { width: 100%; border-collapse: collapse; font-size: .82rem; background: var(--panel); }
 .table th, .table td { border: 1px solid var(--line); padding: 7px 9px; text-align: left; vertical-align: top; }
 .table th { background: var(--paper-deep); color: var(--muted); font-size: .72rem; text-transform: uppercase; letter-spacing: .06em; font-weight: 700; }
+
+.mini-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.mini-table th { text-align: left; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted-fg, #6b6b63); padding: 6px 8px; border-bottom: 1px solid var(--line, #e5e2da); }
+.mini-table td { padding: 7px 8px; border-bottom: 1px solid var(--line, #e5e2da); font-variant-numeric: tabular-nums; }
+.mini-table tr:last-child td { border-bottom: 0; }

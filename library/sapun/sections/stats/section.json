@@ -1,0 +1,48 @@
+{
+  "slug": "stats",
+  "kind": "section",
+  "version": 2,
+  "title": "Показатели: короткие числа с пояснением",
+  "intent": "Дать измеримый масштаб: сколько, как быстро, насколько меньше. Число без пояснения не используется.",
+  "slots": {
+    "eyebrow": { "required": false, "max_lines": 1 },
+    "heading": { "required": false, "max_lines": 2 },
+    "stats": { "required": true, "min_items": 2, "max_items": 4 }
+  },
+  "variants": [
+    {
+      "id": "inline",
+      "title": "Строка показателей",
+      "use_when": "Раздел на светлом фоне, показатели дополняют текст."
+    },
+    {
+      "id": "band",
+      "title": "Тёмная полоса",
+      "use_when": "Нужен визуальный разделитель между двумя смысловыми частями."
+    }
+  ],
+  "fallbacks": [],
+  "locales": ["ru", "en"],
+  "source": {
+    "references": [
+      {
+        "label": "shadcn/ui blocks · stats",
+        "url": "https://ui.shadcn.com/blocks",
+        "what": "Ряд показателей с крупным числом и подписью; разделители между колонками."
+      },
+      {
+        "label": "SAPUN design system · section rhythm",
+        "url": "https://github.com/Sapun-net/sapun/blob/main/docs/SAPUN_DESIGN_SYSTEM_FOR_CODEX.md",
+        "what": "Тёмная полоса как акцент внутри светлой страницы."
+      }
+    ]
+  },
+  "example": {
+    "heading": "Что меняется в работе",
+    "stats": [
+      { "value": "4 ч", "label": "в неделю экономит одна автоматизированная цепочка" },
+      { "value": "1", "label": "место для заявки, деталей и следующего шага" },
+      { "value": "0", "label": "потерянных сообщений между каналами" }
+    ]
+  }
+}

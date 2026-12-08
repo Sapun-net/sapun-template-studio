@@ -1,0 +1,11 @@
+<section class="de-section de-cta de-cta--split" data-pattern="cta" data-variant="{{variant}}">
+  <div class="de-container de-cta__inner">
+    <div class="de-cta__text">
+      {{#eyebrow}}<p class="de-eyebrow" data-slot="eyebrow">{{eyebrow}}</p>{{/eyebrow}}
+      <h2 class="de-h2" data-slot="heading">{{heading}}</h2>
+      {{#body}}<div class="de-body de-cta__body" data-slot="body">{{body}}</div>{{/body}}
+      {{#actions}}<div class="de-actions" data-slot="actions">{{actions}}</div>{{/actions}}
+    </div>
+    {{#steps}}<aside class="de-cta__panel"><ol class="de-cta__steps" data-slot="steps">{{steps}}</ol></aside>{{/steps}}
+  </div>
+</section>

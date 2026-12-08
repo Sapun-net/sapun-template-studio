@@ -1,0 +1,12 @@
+<section class="de-section de-media de-media--right" data-pattern="media-text" data-variant="{{variant}}">
+  <div class="de-container de-media__inner">
+    <figure class="de-media__figure" data-slot="media">{{media}}</figure>
+    <div class="de-media__text">
+      {{#eyebrow}}<p class="de-eyebrow" data-slot="eyebrow">{{eyebrow}}</p>{{/eyebrow}}
+      <h2 class="de-h2" data-slot="heading">{{heading}}</h2>
+      {{#body}}<div class="de-body de-media__body" data-slot="body">{{body}}</div>{{/body}}
+      {{#bullets}}<div class="de-body de-media__bullets" data-slot="bullets">{{bullets}}</div>{{/bullets}}
+      {{#actions}}<div class="de-actions" data-slot="actions">{{actions}}</div>{{/actions}}
+    </div>
+  </div>
+</section>

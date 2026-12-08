@@ -43,18 +43,23 @@ test('approved build requires locked components and locked shared styles', async
   writeFixture();
   t.after(cleanup);
 
-  const { syncBrandLibrary, approveItem, verifyLibrary, approvedPatternSlugs } = await import('../src/engine/library.js');
+  const { syncBrandLibrary, approveItem, verifyLibrary, approvedPatternSlugs, ensureBrandShareLocked } = await import('../src/engine/library.js');
 
   const synced = syncBrandLibrary(brandSlug);
+  ensureBrandShareLocked(brandSlug);
   const item = synced.items[0];
   assert.equal(item.status, 'draft');
 
   const before = approvedPatternSlugs(brandSlug);
   assert.equal(before.ok, false);
-  assert.match(before.reason, /Общие токены/);
+  assert.match(before.reason, /Нет утверждённых/);
 
-  approveItem(item.id);
+  approveItem(item.id, { kind: 'test' });
+  const testOnly = approvedPatternSlugs(brandSlug);
+  assert.equal(testOnly.ok, false, 'a test approval must not unlock the approved build');
+  assert.match(testOnly.reason, /тестов/i);
 
+  approveItem(item.id, { kind: 'owner' });
   const after = approvedPatternSlugs(brandSlug);
   assert.equal(after.ok, true, JSON.stringify(after));
   assert.deepEqual(after.slugs, ['demo']);
@@ -70,7 +75,7 @@ test('changing shared tokens after approval invalidates the approved build', asy
 
   const { syncBrandLibrary, approveItem, verifyLibrary, approvedPatternSlugs } = await import('../src/engine/library.js');
   const synced = syncBrandLibrary(brandSlug);
-  approveItem(synced.items[0].id);
+  approveItem(synced.items[0].id, { kind: 'owner' });
 
   fs.writeFileSync(path.join(brandDir, 'base.css'), '.demo { color: #f00; }\n');
 
@@ -86,7 +91,7 @@ test('changing a locked component is detected and blocks approval', async (t) =>
 
   const { syncBrandLibrary, approveItem, verifyLibrary, approvedPatternSlugs } = await import('../src/engine/library.js');
   const synced = syncBrandLibrary(brandSlug);
-  approveItem(synced.items[0].id);
+  approveItem(synced.items[0].id, { kind: 'owner' });
 
   fs.writeFileSync(path.join(brandDir, 'sections', 'demo', 'section.css'), '.demo { padding: 99px; }\n');
 

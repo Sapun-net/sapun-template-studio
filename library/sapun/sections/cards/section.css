@@ -1,0 +1,49 @@
+/* Карточки. Сетка с волосяной разлиновкой повторяет разлиновку рабочего сайта
+   (border-line), а строковый вариант — список групп услуг. */
+.de-cards { padding: 72px 0; }
+
+.de-cards__head { display: flex; justify-content: space-between; align-items: end; gap: 32px; margin-bottom: var(--de-s8); }
+.de-cards__head .de-h2 { margin: 0; max-width: 22ch; }
+.de-cards__lede { max-width: var(--de-measure-copy); margin: 0; }
+
+.de-cards__items { display: grid; gap: 1px; background: var(--de-line); border: 1px solid var(--de-line); border-radius: var(--de-r3); overflow: hidden; }
+.de-cards--grid-3 .de-cards__items { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.de-cards--grid-2 .de-cards__items { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+.de-cards__items .de-card {
+  background: var(--de-surface);
+  padding: 28px 24px;
+  display: flex; flex-direction: column;
+}
+.de-cards__items .de-h3 { margin-bottom: var(--de-s2); }
+.de-cards__items .de-card p:not(.de-card__label):not(.de-card__meta) {
+  margin: 0; font-size: 15px; line-height: 1.55; color: var(--de-muted-fg);
+  max-width: 26em;
+}
+.de-cards--grid-2 .de-cards__items .de-card { padding: 32px 28px; }
+.de-cards--grid-2 .de-cards__items .de-card p:not(.de-card__label):not(.de-card__meta) { max-width: 30em; }
+
+/* Список строками: заголовок слева, описание справа, как группы в ServicesExplorer. */
+.de-cards--rows .de-cards__items { display: block; background: transparent; border: 0; border-radius: 0; border-top: 1px solid var(--de-line); }
+.de-cards--rows .de-card {
+  display: grid;
+  grid-template-columns: 4fr 7fr;
+  gap: 32px;
+  padding: 26px 0;
+  border-bottom: 1px solid var(--de-line);
+  background: transparent;
+}
+.de-cards--rows .de-card .de-h3 { margin: 0; font-size: 20px; }
+.de-cards--rows .de-card p:not(.de-card__label):not(.de-card__meta) { max-width: var(--de-measure-lede); font-size: 16px; }
+.de-cards--rows .de-card__label { grid-column: 1; }
+
+@media (max-width: 1023px) {
+  .de-cards--grid-3 .de-cards__items, .de-cards--grid-2 .de-cards__items { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .de-cards__head { flex-direction: column; align-items: start; gap: 16px; }
+}
+
+@media (max-width: 767px) {
+  .de-cards { padding: 48px 0; }
+  .de-cards--grid-3 .de-cards__items, .de-cards--grid-2 .de-cards__items { grid-template-columns: 1fr; }
+  .de-cards--rows .de-card { grid-template-columns: 1fr; gap: 10px; padding: 20px 0; }
+}

@@ -1,0 +1,55 @@
+{
+  "slug": "hero",
+  "kind": "section",
+  "version": 2,
+  "title": "Первый экран: тема страницы, лид и действие",
+  "intent": "Задать тему и тон страницы. Заголовок несёт смысл, лид объясняет пользу, действия дают следующий шаг. Визуальный блок показывает рабочий процесс, а не украшает.",
+  "slots": {
+    "eyebrow": { "required": false, "max_lines": 1 },
+    "heading": { "required": true, "min_lines": 1, "max_lines": 3 },
+    "body": { "required": true, "min_lines": 1, "max_lines": 4, "max_paragraphs": 2 },
+    "actions": { "required": false, "max_items": 2 },
+    "note": { "required": false, "max_lines": 2 },
+    "media": { "required": false }
+  },
+  "variants": [
+    {
+      "id": "split",
+      "title": "Текст и визуальный блок",
+      "requires": ["media"],
+      "measure": { "body": "34em" },
+      "use_when": "Есть рабочий визуальный материал: схема процесса, продукт, интерфейс."
+    },
+    {
+      "id": "stacked",
+      "title": "Одна колонка",
+      "measure": { "body": "36em" },
+      "use_when": "Визуального материала нет или он слабее текста."
+    }
+  ],
+  "fallbacks": ["section-intro"],
+  "locales": ["ru", "en"],
+  "budget_chars": { "heading": 140, "body": 520, "note": 240 },
+  "source": {
+    "references": [
+      {
+        "label": "SAPUN PageHero",
+        "url": "https://github.com/Sapun-net/sapun/blob/main/src/components/sapun-system.tsx",
+        "what": "Порядок надзаголовок → заголовок → лид → действия → примечание, выравнивание по левому краю, визуальный блок справа."
+      },
+      {
+        "label": "shadcn/ui blocks · hero",
+        "url": "https://ui.shadcn.com/blocks",
+        "what": "Двухколоночный первый экран с действиями и медиа; используется как проверка пропорций, не как копия."
+      }
+    ]
+  },
+  "example": {
+    "eyebrow": "Услуги",
+    "heading": "Начните с задачи, а не с технологии.",
+    "body": ["Для каждой услуги видно рабочую цепочку, результат и решения, которые остаются за человеком."],
+    "actions": [{ "label": "Рассказать о задаче", "style": "primary" }, { "label": "Посмотреть ситуации" }],
+    "note": "Подробное описание не нужно — достаточно одного сообщения о задаче.",
+    "media": "placeholder"
+  }
+}

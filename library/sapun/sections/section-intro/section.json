@@ -1,0 +1,54 @@
+{
+  "slug": "section-intro",
+  "kind": "section",
+  "version": 2,
+  "title": "Вводный блок раздела: надзаголовок, заголовок, пояснение",
+  "intent": "Объяснить, что в этом разделе и зачем читателю туда смотреть. Заголовок держит иерархию, пояснение снимает вопрос до того, как он возник.",
+  "slots": {
+    "eyebrow": { "required": false, "max_lines": 1 },
+    "heading": { "required": true, "min_lines": 1, "max_lines": 2 },
+    "body": { "required": true, "min_lines": 1, "max_lines": 5, "max_paragraphs": 2 }
+  },
+  "variants": [
+    {
+      "id": "aside",
+      "title": "Заголовок слева, пояснение справа",
+      "measure": { "body": "34em" },
+      "use_when": "Пояснение длиннее двух строк: колонка справа держит меру и не растягивает строку."
+    },
+    {
+      "id": "below",
+      "title": "Пояснение под заголовком",
+      "measure": { "body": "38em" },
+      "use_when": "Короткое пояснение в одну-две строки."
+    },
+    {
+      "id": "centered",
+      "title": "По центру",
+      "measure": { "body": "34em" },
+      "use_when": "Раздел открывает страницу и держит паузу перед содержимым."
+    }
+  ],
+  "fallbacks": [],
+  "locales": ["ru", "en"],
+  "budget_chars": { "heading": 110, "body": 420 },
+  "source": {
+    "references": [
+      {
+        "label": "SAPUN SectionHeading",
+        "url": "https://github.com/Sapun-net/sapun/blob/main/src/components/section-heading.tsx",
+        "what": "Надзаголовок, заголовок и описание как один блок; на странице услуг описание было растянуто на 1120 px."
+      },
+      {
+        "label": "Land-book · editorial intro",
+        "url": "https://land-book.com/",
+        "what": "Приём «заголовок слева, пояснение справа» для длинных вводных абзацев."
+      }
+    ]
+  },
+  "example": {
+    "eyebrow": "Услуги",
+    "heading": "Начните с задачи, а не с технологии.",
+    "body": ["Найдите задачу, которая отнимает время сейчас. Для каждой услуги показаны рабочая цепочка, практический результат и решения, которые остаются за человеком."]
+  }
+}

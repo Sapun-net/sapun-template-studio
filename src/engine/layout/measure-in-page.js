@@ -76,8 +76,10 @@ export function measureComposition(cfg = {}) {
         const l = lineBoxes(item).length;
         if (l > itemMaxLines) itemMaxLines = l;
       }
-    } else if (name === 'bullets') {
+    } else if (name === 'bullets' || name === 'steps') {
       count = el.querySelectorAll('li').length;
+    } else if (name === 'stats') {
+      count = el.querySelectorAll('.de-stat').length;
     } else if (name === 'actions') {
       count = el.querySelectorAll('a,button').length;
     }

@@ -1,0 +1,59 @@
+{
+  "slug": "media-text",
+  "kind": "section",
+  "version": 2,
+  "title": "Медиа и текст: объяснение с опорой на изображение или схему",
+  "intent": "Показать предмет разговора и объяснить его рядом. Изображение несёт смысл, текст задаёт рамку и следующий шаг.",
+  "slots": {
+    "eyebrow": { "required": false, "max_lines": 1 },
+    "heading": { "required": true, "min_lines": 1, "max_lines": 2 },
+    "body": { "required": true, "min_lines": 1, "max_lines": 6, "max_paragraphs": 3 },
+    "bullets": { "required": false, "max_items": 4 },
+    "actions": { "required": false, "max_items": 2 },
+    "media": { "required": true }
+  },
+  "variants": [
+    {
+      "id": "right",
+      "title": "Медиа справа",
+      "measure": { "body": "30em" },
+      "use_when": "Текст короткий и это первое появление материала: взгляд идёт слева направо от чтения к показу."
+    },
+    {
+      "id": "left",
+      "title": "Медиа слева",
+      "measure": { "body": "30em" },
+      "use_when": "Блок идёт после другого медиа-блока справа: чередование держит ритм страницы."
+    },
+    {
+      "id": "stacked",
+      "title": "Медиа над текстом",
+      "measure": { "body": "38em" },
+      "use_when": "Изображение широкое (схема, скриншот интерфейса) и требует всей ширины."
+    }
+  ],
+  "fallbacks": ["section-intro"],
+  "locales": ["ru", "en"],
+  "budget_chars": { "heading": 90, "body": 700 },
+  "source": {
+    "references": [
+      {
+        "label": "SAPUN ServiceDetail",
+        "url": "https://github.com/Sapun-net/sapun/blob/main/src/components/services-explorer.tsx",
+        "what": "Заголовок, описание, аудитория и результат рядом с рабочей схемой; вертикальное выравнивание по центру."
+      },
+      {
+        "label": "shadcn/ui blocks · feature with image",
+        "url": "https://ui.shadcn.com/blocks",
+        "what": "Двухколоночный блок с медиа и списком; пропорции 7/12 и 5/12."
+      }
+    ]
+  },
+  "example": {
+    "eyebrow": "Как это работает",
+    "heading": "Заявка проходит путь, а не теряется в переписке.",
+    "body": ["Сообщение клиента превращается в структурированную заявку: детали, следующий шаг и ответственный."],
+    "bullets": ["Детали собираются в одном месте", "Решение остаётся за человеком"],
+    "media": "placeholder"
+  }
+}

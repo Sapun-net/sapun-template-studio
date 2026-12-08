@@ -90,7 +90,8 @@ export function syncBrandLibrary(slug) {
   for (const pattern of listPatterns(slug)) {
     const { hash } = hashDir(pattern.dir);
     const existing = listLibraryItems(brandRow.id).find((i) => i.kind === 'section' && i.slug === pattern.slug);
-    const status = existing?.status === 'locked' ? (existing.contentHash === hash ? 'locked' : 'drift') : 'draft';
+    const approvedStatus = existing?.status === 'approved' || existing?.status === 'test' || existing?.status === 'locked';
+    const status = approvedStatus ? (existing.contentHash === hash ? (existing.status === 'locked' ? 'approved' : existing.status) : 'drift') : 'draft';
     items.push(upsertLibraryItem({
       id: existing?.id || `li_${slug}_section_${pattern.slug}`,
       brandId: brandRow.id,
@@ -106,17 +107,19 @@ export function syncBrandLibrary(slug) {
   return { brand: brandRow, items, dir };
 }
 
-export function approveItem(itemId) {
+export function approveItem(itemId, { kind = 'test' } = {}) {
   const item = getLibraryItem(itemId);
   if (!item) throw new Error('Компонент не найден');
   if (!fs.existsSync(item.dir)) throw new Error('Каталог компонента недоступен');
   const brand = getBrand(item.brandId);
-  ensureBrandShareLocked(brand.slug);
+  // Shared tokens are only locked by an owner approval; a test approval must not
+  // make the brand look approved.
+  if (kind === 'owner' || getBrandHashes(brand.id)) ensureBrandShareLocked(brand.slug);
   const files = listFilesRecursive(item.dir);
   const hashes = files.map((f) => ({ file: path.relative(item.dir, f), sha256: sha256(fs.readFileSync(f)) }));
   const { hash } = hashDir(item.dir);
   saveLibraryHashes(item.id, hashes);
-  const approved = approveLibraryItem(item.id, hash);
+  const approved = approveLibraryItem(item.id, hash, kind);
   writeLockFile(item);
   return approved;
 }
@@ -139,6 +142,7 @@ export function writeLockFile(item) {
   lock.items[`${item.kind}/${item.slug}`] = {
     version: item.version,
     hash: item.contentHash,
+    kind: item.approvalKind || 'test',
     approvedAt: new Date().toISOString(),
     files: Object.fromEntries(files.map((f) => [path.relative(item.dir, f), sha256(fs.readFileSync(f))])),
   };
@@ -179,7 +183,7 @@ export function verifyLibrary(slug) {
 
   const rows = listLibraryItems(brand.id);
   const results = rows.map((item) => {
-    if (item.status !== 'locked') return { item: item.slug, status: item.status, ok: true, note: 'не утверждён' };
+    if (!['approved', 'test', 'locked'].includes(item.status)) return { item: item.slug, status: item.status, ok: true, note: 'не утверждён' };
     if (!fs.existsSync(item.dir)) return { item: item.slug, status: 'missing', ok: false, note: 'каталог отсутствует' };
     const recorded = getLibraryHashes(item.id);
     const problems = [];
@@ -194,7 +198,7 @@ export function verifyLibrary(slug) {
       const rel = path.relative(item.dir, f);
       if (!known.has(rel)) problems.push({ file: rel, problem: 'добавлен после утверждения' });
     }
-    return { item: item.slug, status: item.status, ok: problems.length === 0, problems };
+    return { item: item.slug, status: item.status, kind: item.approvalKind || '', ok: problems.length === 0, problems };
   });
 
   return {
@@ -213,7 +217,14 @@ export function approvedPatternSlugs(slug) {
     return { ok: false, reason: 'Общие токены и базовые стили не утверждены или изменены', slugs: [], verification };
   }
   const brand = getBrand(slug);
-  const locked = listLibraryItems(brand.id).filter((i) => i.status === 'locked');
-  const slugs = locked.filter((i) => verification.items.find((v) => v.item === i.slug)?.ok).map((i) => i.slug);
-  return { ok: slugs.length > 0, reason: slugs.length ? '' : 'Нет утверждённых компонентов', slugs, verification };
+  const all = listLibraryItems(brand.id);
+  const owned = all.filter((i) => i.status === 'approved');
+  const testOnly = all.filter((i) => i.status === 'test').map((i) => i.slug);
+  const slugs = owned.filter((i) => verification.items.find((v) => v.item === i.slug)?.ok).map((i) => i.slug);
+  const reason = slugs.length
+    ? ''
+    : testOnly.length
+      ? `Есть только тестовые утверждения (${testOnly.join(', ')}) — для утверждённой сборки нужно утверждение владельца`
+      : 'Нет утверждённых компонентов';
+  return { ok: slugs.length > 0, reason, slugs, testOnly, verification };
 }

@@ -1,0 +1,64 @@
+{
+  "slug": "cards",
+  "kind": "section",
+  "version": 2,
+  "title": "Набор карточек: услуги, возможности, направления",
+  "intent": "Дать выбрать из нескольких равноправных вариантов. Каждая карточка отвечает на один вопрос и не соревнуется с соседней за внимание.",
+  "slots": {
+    "eyebrow": { "required": false, "max_lines": 1 },
+    "heading": { "required": true, "min_lines": 1, "max_lines": 2 },
+    "body": { "required": false, "max_lines": 3, "max_paragraphs": 1 },
+    "items": { "required": true, "min_items": 2, "max_items": 9, "item_max_lines": 6 }
+  },
+  "variants": [
+    {
+      "id": "grid-3",
+      "title": "Три колонки",
+      "measure": { "body": "26em" },
+      "use_when": "От шести до девяти коротких карточек: плотная сетка держит обзор."
+    },
+    {
+      "id": "grid-2",
+      "title": "Две колонки",
+      "measure": { "body": "30em" },
+      "use_when": "От двух до пяти карточек с описанием в две-три строки."
+    },
+    {
+      "id": "rows",
+      "title": "Список строками",
+      "measure": { "body": "38em" },
+      "use_when": "Карточки длиннее четырёх строк: строка с заголовком слева читается как оглавление."
+    }
+  ],
+  "fallbacks": ["section-intro"],
+  "locales": ["ru", "en"],
+  "budget_chars": { "heading": 90, "item_title": 60, "item_body": 220 },
+  "source": {
+    "references": [
+      {
+        "label": "SAPUN ServicesExplorer",
+        "url": "https://github.com/Sapun-net/sapun/blob/main/src/components/services-explorer.tsx",
+        "what": "Группы услуг с заголовком и пояснением слева, раскрывающиеся карточки справа; разлиновка тонкой линией."
+      },
+      {
+        "label": "shadcn/ui blocks · features",
+        "url": "https://ui.shadcn.com/blocks",
+        "what": "Сетка карточек 2 и 3 колонки с иконкой/меткой, заголовком и описанием."
+      },
+      {
+        "label": "Component Gallery · card",
+        "url": "https://component.gallery/components/card/",
+        "what": "Анатомия карточки: метка, заголовок, описание, дополнительная строка."
+      }
+    ]
+  },
+  "example": {
+    "eyebrow": "Услуги",
+    "heading": "Выберите часть работы",
+    "items": [
+      { "label": "Заявки", "title": "Обработка входящих", "body": "Сообщение превращается в заявку с деталями и следующим шагом." },
+      { "label": "Документы", "title": "Счета и КП", "body": "Черновик документа собирается из данных заявки." },
+      { "label": "Сайт", "title": "Сайт с обработкой заявок", "body": "Страницы и формы связаны с рабочей цепочкой." }
+    ]
+  }
+}

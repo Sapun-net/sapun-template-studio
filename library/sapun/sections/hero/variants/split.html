@@ -1,0 +1,12 @@
+<section class="de-section de-hero de-hero--split" data-pattern="hero" data-variant="{{variant}}">
+  <div class="de-container de-hero__inner">
+    <div class="de-hero__text">
+      {{#eyebrow}}<p class="de-eyebrow" data-slot="eyebrow">{{eyebrow}}</p>{{/eyebrow}}
+      <h1 class="de-h1" data-slot="heading">{{heading}}</h1>
+      {{#body}}<div class="de-body de-hero__lede" data-slot="body">{{body}}</div>{{/body}}
+      {{#actions}}<div class="de-actions" data-slot="actions">{{actions}}</div>{{/actions}}
+      {{#note}}<p class="de-note de-hero__note" data-slot="note">{{note}}</p>{{/note}}
+    </div>
+    <div class="de-hero__aside">{{#media}}<div class="de-hero__media" data-slot="media">{{media}}</div>{{/media}}</div>
+  </div>
+</section>

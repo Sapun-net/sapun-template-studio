@@ -8,19 +8,51 @@ import { saveCompositionPlan } from '../store.js';
 import { approvedPatternSlugs } from '../library.js';
 
 const PATTERN_FOR_TYPE = {
-  'hero-text': ['hero-text', 'text-block'],
-  'text-block': ['text-block'],
-  'text-media-split': ['text-media-split', 'text-block'],
-  'card-grid': ['card-grid', 'text-block'],
+  hero: ['hero', 'section-intro'],
+  'section-intro': ['section-intro'],
+  'media-text': ['media-text', 'section-intro'],
+  cards: ['cards', 'section-intro'],
+  stats: ['stats'],
+  cta: ['cta', 'section-intro'],
 };
 
-const pickVariant = (manifest, width) => {
-  const list = Array.isArray(manifest.adaptations) && manifest.adaptations.length
-    ? manifest.adaptations
-    : [{ id: 'default', min: 0 }];
-  const allowed = list.filter((a) => (a.min ?? 0) <= width && (a.max === undefined || width <= a.max));
-  return (allowed[0] || list[0]).id;
-};
+/**
+ * Variants in preference order, filtered by the slots the content actually
+ * provides. A variant that needs media never runs for text-only content.
+ */
+/** A fallback pattern must be able to carry every non-empty slot of the content. */
+export function slotsCoverContent(pattern, section) {
+  const declared = pattern.manifest?.slots || {};
+  const contentKeys = ['eyebrow', 'heading', 'body', 'actions', 'note', 'media', 'bullets', 'items', 'stats', 'steps'];
+  return contentKeys.every((key) => {
+    const value = section?.[key];
+    const has = Array.isArray(value) ? value.length > 0 : value !== undefined && value !== null && String(value).trim() !== '';
+    return !has || Boolean(declared[key]);
+  });
+}
+
+export function variantCandidates(pattern, section) {
+  const list = pattern.manifest?.variants || [{ id: 'default' }];
+  return list.filter((v) => (v.requires || []).every((slot) => {
+    const value = section?.[slot];
+    return Array.isArray(value) ? value.length > 0 : value !== undefined && value !== null && String(value).trim() !== '';
+  })).map((v) => v.id);
+}
+
+/**
+ * Content-driven choice: among variants that satisfy the contract, prefer the
+ * one whose measured body line length sits closest to the middle of the
+ * brand corridor, with a full last line. Not a fixed measure for every block.
+ */
+export function scoreVariant(slotMeasurements, corridor = [22, 38]) {
+  const body = slotMeasurements?.body;
+  if (!body || !body.fontPx) return 0;
+  const em = (body.maxLine || 0) / body.fontPx;
+  const mid = (corridor[0] + corridor[1]) / 2;
+  const overflow = em > corridor[1] ? (em - corridor[1]) * 4 : 0;
+  const fillPenalty = body.fill ? (1 - Math.min(1, body.fill)) * 12 : 0;
+  return Math.abs(em - mid) + overflow + fillPenalty;
+}
 
 /** Contract check against measured geometry. Never against character counts. */
 export function evaluateFit(block, manifest, mode = 'design') {
@@ -55,7 +87,7 @@ function galleryDocument({ brand, baseCss, patterns, content, width }) {
     for (const slug of order) {
       const pattern = patterns.find((p) => p.slug === slug);
       if (!pattern) continue;
-      const variant = pickVariant(pattern.manifest, width);
+      const variant = variantCandidates(pattern, section)[0] || 'default';
       n += 1;
       const id = `c${n}`;
       plan.push({ id, kind: section.type, pattern: slug, variant });
@@ -139,32 +171,48 @@ export async function buildComposition({ projectId, brandSlug = 'sapun', content
 
       for (const slug of order) {
         const pattern = patterns.find((p) => p.slug === slug);
-        const variant = pickVariant(pattern.manifest, 1440);
-        const html = buildDocument({
-          brand, baseCss, usedPatterns: [pattern],
-          sectionsHtml: renderSection(pattern, section, variant),
-          title: `${slug} · ${variant}`,
-        });
-        const d1440 = await measureHtml(page, html, 1440, '[data-pattern]');
-        const block1440 = d1440.blocks[0];
-        const fit = evaluateFit(block1440, pattern.manifest, 'design');
-        attempts.push({ pattern: slug, variant, ok: fit.ok, reasons: fit.reasons, measurements: block1440?.slots || {} });
-        if (!fit.ok) continue;
-
-        const d390 = await measureHtml(page, html, 390, '[data-pattern]');
-        const verify = evaluateFit(d390.blocks[0], pattern.manifest, 'verify');
-        attempts.push({ pattern: slug, variant, mode: 'verify@390', ok: verify.ok, reasons: verify.reasons });
-        if (!verify.ok) continue;
-
-        chosen = { pattern: slug, variant, measurements: block1440, verify390: d390.blocks[0], patternRef: pattern };
-        break;
+        if (!slotsCoverContent(pattern, section)) {
+          attempts.push({ pattern: slug, ok: false, reasons: ['у паттерна нет слотов под это содержание'] });
+          continue;
+        }
+        const corridor = brand.thresholds?.line_length_em || [22, 38];
+        const scored = [];
+        for (const variant of variantCandidates(pattern, section)) {
+          const html = buildDocument({
+            brand, baseCss, usedPatterns: [pattern],
+            sectionsHtml: renderSection(pattern, section, variant),
+            title: `${slug} · ${variant}`,
+          });
+          const d1440 = await measureHtml(page, html, 1440, '[data-pattern]');
+          const block1440 = d1440.blocks[0];
+          const fit = evaluateFit(block1440, pattern.manifest, 'design');
+          if (!fit.ok) {
+            attempts.push({ pattern: slug, variant, ok: false, reasons: fit.reasons });
+            continue;
+          }
+          scored.push({ variant, block1440, html, score: scoreVariant(block1440?.slots, corridor) });
+        }
+        scored.sort((a, b) => a.score - b.score);
+        for (const candidate of scored) {
+          const d390 = await measureHtml(page, candidate.html, 390, '[data-pattern]');
+          const verify = evaluateFit(d390.blocks[0], pattern.manifest, 'verify');
+          attempts.push({ pattern: slug, variant: candidate.variant, ok: verify.ok, score: Math.round(candidate.score * 10) / 10, reasons: verify.reasons });
+          if (!verify.ok) continue;
+          chosen = {
+            pattern: slug, variant: candidate.variant,
+            measurements: candidate.block1440, verify390: d390.blocks[0],
+            patternRef: pattern, score: candidate.score,
+          };
+          break;
+        }
+        if (chosen) break;
       }
 
       if (!chosen) {
         noFit.push({ index: i, type: section.type, heading: section.heading, attempts });
         break;
       }
-      decisions.push({ index: i, type: section.type, pattern: chosen.pattern, variant: chosen.variant, measurements: chosen.measurements, patternRef: chosen.patternRef });
+      decisions.push({ index: i, type: section.type, pattern: chosen.pattern, variant: chosen.variant, measurements: chosen.measurements, patternRef: chosen.patternRef, score: chosen.score });
     }
 
     if (noFit.length) {
@@ -248,7 +296,7 @@ export async function buildComposition({ projectId, brandSlug = 'sapun', content
       route: content.route,
       locale: content.locale,
       contentHash: sha256(fs.readFileSync(content.path, 'utf8')),
-      chain: decisions.map((d) => ({ type: d.type, pattern: d.pattern, variant: d.variant, fit: 'PASS' })),
+      chain: decisions.map((d) => ({ type: d.type, pattern: d.pattern, variant: d.variant, score: Math.round((d.score || 0) * 10) / 10, fit: 'PASS' })),
       measurements: verification,
       status: status === 'PASS' ? 'rendered' : 'failed',
       previewPath: path.join(outDir, 'preview.html'),
@@ -274,7 +322,7 @@ export async function buildComposition({ projectId, brandSlug = 'sapun', content
 }
 
 const stripRef = (d) => ({
-  index: d.index, type: d.type, pattern: d.pattern, variant: d.variant,
+  index: d.index, type: d.type, pattern: d.pattern, variant: d.variant, score: Math.round((d.score || 0) * 10) / 10,
   slots: Object.fromEntries(Object.entries(d.measurements?.slots || {}).map(([k, v]) => [k, { lines: v.lines, fill: v.fill, maxLine: v.maxLine, fontPx: v.fontPx, count: v.count }])),
 });
 

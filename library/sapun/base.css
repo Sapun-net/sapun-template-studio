@@ -73,3 +73,44 @@ body {
   .de-h2 { font-size: 26px; }
   .de-body { font-size: 16px; }
 }
+
+/* Measure scale: the reading width is a property of the content role, not of the page.
+   The Layout Engine chooses a variant, and the variant chooses one of these. */
+:root {
+  --de-measure-narrow: 30em;   /* плотный текст в карточке или в узкой колонке */
+  --de-measure-copy: 34em;     /* основной абзац под заголовком */
+  --de-measure-lede: 38em;     /* лид, вводный абзац */
+  --de-measure-wide: 44em;     /* широкий текст в две колонки */
+  --de-section-y: 88px;
+}
+
+.de-note {
+  margin: 0;
+  font-size: 13px; line-height: 1.45; color: var(--de-muted-fg);
+  max-width: 46em;
+}
+
+.de-card__label {
+  margin: 0 0 var(--de-s2);
+  font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
+  color: var(--de-accent-strong);
+}
+.de-card__meta { margin: var(--de-s3) 0 0; font-size: 13px; color: var(--de-muted-fg); }
+
+.de-stat { display: flex; flex-direction: column; gap: 6px; }
+.de-stat__value {
+  font-size: 40px; line-height: 1; font-weight: 600; letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums;
+}
+.de-stat__label { font-size: 14px; line-height: 1.4; color: var(--de-muted-fg); }
+
+.de-step { display: flex; gap: var(--de-s4); align-items: baseline; list-style: none; }
+.de-step__n {
+  font-size: 12px; font-weight: 700; letter-spacing: .06em; color: var(--de-accent-strong);
+  font-variant-numeric: tabular-nums;
+}
+.de-step__text { font-size: 15px; line-height: 1.45; }
+
+@media (max-width: 767px) {
+  .de-stat__value { font-size: 30px; }
+}

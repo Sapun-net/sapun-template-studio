@@ -144,6 +144,10 @@ export function ensureEngineSchema() {
     if (!repoCols.includes('routes_json')) db.exec("ALTER TABLE project_repos ADD COLUMN routes_json TEXT NOT NULL DEFAULT '[]'");
     if (!repoCols.includes('locales_json')) db.exec("ALTER TABLE project_repos ADD COLUMN locales_json TEXT NOT NULL DEFAULT '[]'");
   } catch { /* already migrated */ }
+  const libCols = db.prepare('PRAGMA table_info(library_items)').all().map((c) => c.name);
+  try {
+    if (!libCols.includes('approval_kind')) db.exec("ALTER TABLE library_items ADD COLUMN approval_kind TEXT NOT NULL DEFAULT ''");
+  } catch { /* already migrated */ }
   ready = true;
 }
 
@@ -236,7 +240,7 @@ export function upsertBrand({ id, slug, name, tokens, thresholds, intent, source
 const mapItem = (row) => ({
   id: row.id, brandId: row.brand_id, kind: row.kind, slug: row.slug, dir: row.dir,
   manifest: parse(row.manifest_json, {}), version: row.version, contentHash: row.content_hash,
-  status: row.status, approvedAt: row.approved_at,
+  status: row.status, approvalKind: row.approval_kind || '', approvedAt: row.approved_at,
 });
 
 export function listLibraryItems(brandId) {
@@ -258,10 +262,11 @@ export function upsertLibraryItem({ id, brandId, kind, slug, dir, manifest, vers
   return getLibraryItem(id);
 }
 
-export function approveLibraryItem(id, hash) {
+export function approveLibraryItem(id, hash, kind = 'test') {
+  const status = kind === 'owner' ? 'approved' : 'test';
   const now = new Date().toISOString();
-  engineDb().prepare("UPDATE library_items SET status = 'locked', approved_at = ?, content_hash = ?, updated_at = ? WHERE id = ?")
-    .run(now, hash, now, id);
+  engineDb().prepare("UPDATE library_items SET status = ?, approval_kind = ?, approved_at = ?, content_hash = ?, updated_at = ? WHERE id = ?")
+    .run(status, kind, now, hash, now, id);
   return getLibraryItem(id);
 }
 
