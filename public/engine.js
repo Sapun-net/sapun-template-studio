@@ -253,9 +253,19 @@ export function createEngine(ui) {
         <button class="btn btn-ghost btn-sm" id="verify-lib">Проверить хеши</button>
       </div>
       <div id="verify-result"></div>
+      ${sharedBanner(data.shared)}
       <div class="card-grid">${data.items.map(libCard).join('')}</div>
       <div id="lib-preview" style="margin-top:20px"></div>
     `);
+
+    document.querySelector('#approve-shared')?.addEventListener('click', async () => {
+      if (!confirm('Зафиксировать текущие общие токены и базовые стили как утверждённые? Любое последующее изменение потребует нового утверждения.')) return;
+      try {
+        await api('/api/engine/library/brand/sapun/approve-shared', { method: 'POST', body: {} });
+        toast('Общие токены и стили утверждены');
+        renderLibrary(project);
+      } catch (err) { toast(err.message, true); }
+    });
 
     document.querySelector('#verify-lib').addEventListener('click', async () => {
       try {
@@ -301,6 +311,19 @@ export function createEngine(ui) {
     }));
   }
 
+  function sharedBanner(shared) {
+    if (!shared) return '';
+    if (shared.ok) {
+      return `<div class="notice notice-ok">Общие токены, базовые стили и стили секций зафиксированы ${shared.recordedAt ? fmtDate(shared.recordedAt) : ''}.${shared.stackDrift?.length ? ` Изменён стек рендеринга: ${esc(shared.stackDrift.map((d) => `${d.key} ${d.expected}→${d.actual}`).join(', '))}` : ''}</div>`;
+    }
+    const problems = (shared.problems || []).map((p) => `${p.file} — ${p.problem}`).join('; ');
+    return `<div class="notice notice-warn">
+      <strong>Общие токены и стили не утверждены.</strong> Пока они не зафиксированы, утверждённая сборка недоступна: изменение base.css или brand.json меняет вид всех компонентов.
+      ${problems ? `<div class="mono" style="margin-top:6px">${esc(problems)}</div>` : ''}
+      <div style="margin-top:8px"><button class="btn btn-ghost btn-sm" id="approve-shared">Зафиксировать общие токены и стили</button></div>
+    </div>`;
+  }
+
   function libCard(item) {
     const status = item.status === 'locked' ? badge('утверждён', 'accent') : item.status === 'drift' ? badge('расхождение', 'danger') : badge('черновик', 'warn');
     const m = item.manifest || {};
@@ -332,8 +355,12 @@ export function createEngine(ui) {
       <section class="panel panel-pad">
         <div class="grid-2">
           <label>Содержание<select class="input" id="comp-content">${data.content.map((c) => `<option value="${esc(c.id)}">${esc(c.title)} · ${c.sections} секции</option>`).join('')}</select></label>
-          <div class="row-gap" style="align-items:flex-end"><button class="btn btn-accent" id="comp-run">Собрать и измерить</button></div>
+          <label>Режим<select class="input" id="comp-mode">
+            <option value="approved">Утверждённая сборка — только locked-компоненты</option>
+            <option value="candidates">Кандидаты — черновики и изменённые</option>
+          </select></label>
         </div>
+        <div class="row-gap" style="margin-top:12px"><button class="btn btn-accent" id="comp-run">Собрать и измерить</button></div>
         <div id="comp-progress" style="margin-top:12px"></div>
       </section>
       <div id="comp-result" style="margin-top:18px"></div>
@@ -346,7 +373,8 @@ export function createEngine(ui) {
       const mount = document.querySelector('#comp-progress');
       mount.innerHTML = '<div class="job-line"><span class="spinner-sm"></span> сборка и измерение…</div>';
       try {
-        const { jobId } = await api(`/api/projects/${project.id}/composition/preview`, { method: 'POST', body: { contentId: document.querySelector('#comp-content').value, brand: 'sapun' } });
+        const mode = document.querySelector('#comp-mode').value;
+        const { jobId } = await api(`/api/projects/${project.id}/composition/preview`, { method: 'POST', body: { contentId: document.querySelector('#comp-content').value, brand: 'sapun', mode } });
         pollJob(jobId, mount, (result) => renderCompResult(result));
       } catch (err) { mount.innerHTML = `<div class="notice notice-danger">${esc(err.message)}</div>`; }
     });
@@ -354,6 +382,20 @@ export function createEngine(ui) {
 
   function renderCompResult(result) {
     const mount = document.querySelector('#comp-result');
+    if (result.status === 'NOT_APPROVED') {
+      mount.innerHTML = `<section class="panel panel-pad">
+        <div class="kicker" style="color:var(--danger)">NOT_APPROVED</div>
+        <h3>Утверждённая сборка недоступна</h3>
+        <p>${esc(result.message || '')}</p>
+        <p class="muted">${esc(result.hint || '')}</p>
+        <div class="row-gap" style="margin-top:10px">
+          <a class="btn btn-accent" href="#/p/${esc(result.projectId || '')}/library" id="goto-library">Перейти в библиотеку</a>
+        </div>
+      </section>`;
+      const link = mount.querySelector('#goto-library');
+      if (link) link.setAttribute('href', location.hash.replace(/composition$/, 'library'));
+      return;
+    }
     if (result.status === 'NO_FIT') {
       mount.innerHTML = `<section class="panel panel-pad">
         <div class="kicker" style="color:var(--danger)">NO_FIT</div>
@@ -366,9 +408,15 @@ export function createEngine(ui) {
     }
     const verif = Object.entries(result.verification).map(([w, v]) => `<tr><td>${w}</td><td>${v.docOverflowX ? '<span class="badge danger">overflow</span>' : '<span class="badge">ok</span>'}</td><td>${v.pageHeight}px</td><td>${v.sections.map((s) => `${esc(s.pattern)} ${s.fit.ok ? '✓' : '✕'}`).join(' · ')}</td></tr>`).join('');
     const decisions = result.decisions.map((d) => `<tr><td>${d.index + 1}</td><td>${esc(d.type)}</td><td class="mono">${esc(d.pattern)}</td><td>${esc(d.variant)}</td><td>${d.slots?.heading?.lines ?? '—'}</td><td>${d.slots?.body?.lines ?? '—'}</td><td>${d.slots?.body?.fill ? Math.round(d.slots.body.fill * 100) + '%' : '—'}</td></tr>`).join('');
+    const isPass = result.status === 'PASS';
+    const modeNote = result.mode === 'candidates'
+      ? '<div class="notice notice-warn">Режим кандидатов: в сборке участвуют черновики и изменённые компоненты. Для утверждённой сборки нужны locked-компоненты с проверенными хешами.</div>'
+      : '';
     mount.innerHTML = `<section class="panel panel-pad">
-      <div class="row-between"><div><div class="kicker" style="color:var(--olive)">PASS</div><h3 style="margin:4px 0">Композиция собрана и измерена</h3></div>
+      ${modeNote}
+      <div class="row-between"><div><div class="kicker" style="color:${isPass ? 'var(--olive)' : 'var(--danger)'}">${isPass ? 'PASS' : 'FAIL'}</div><h3 style="margin:4px 0">${isPass ? 'Композиция собрана и все обязательные проверки пройдены' : 'Сборка не прошла обязательные проверки'}</h3></div>
         <div class="row-gap"><a class="btn btn-ghost btn-sm" href="${esc(result.previewUrl)}" target="_blank">Открыть превью</a><a class="btn btn-accent btn-sm" href="${esc(result.compareUrl)}" target="_blank">Было / стало</a></div></div>
+      ${!isPass ? `<div class="notice notice-danger"><strong>Причины:</strong><ul>${(result.failures || []).map((f) => `<li>${esc(f)}</li>`).join('')}</ul></div>` : ''}
       <p class="muted">Хеш результата <span class="mono">${esc(result.htmlHash.slice(0, 16))}</span> — детерминированный: повторный прогон без участия модели даёт тот же результат.</p>
       <h4 style="margin:16px 0 6px">Решения по секциям</h4>
       <table class="table"><thead><tr><th>#</th><th>Тип содержания</th><th>Паттерн</th><th>Вариант</th><th>H строк</th><th>body строк</th><th>Заполнение</th></tr></thead><tbody>${decisions}</tbody></table>

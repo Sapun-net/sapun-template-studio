@@ -3,7 +3,7 @@ import { RULESET_VERSION } from './inspector/rules.js';
 import { runInspector, captureBaselines } from './inspector/run.js';
 import { buildComposition } from './layout/engine.js';
 import { listContent } from './layout/render.js';
-import { syncBrandLibrary, approveItem, verifyLibrary } from './library.js';
+import { syncBrandLibrary, approveItem, verifyLibrary, ensureBrandShareLocked } from './library.js';
 import { loadBrand, loadPattern, renderSection, buildDocument } from './layout/render.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -55,13 +55,20 @@ export async function handleEngineApi({ req, res, pathname, searchParams, json, 
     try {
       const synced = syncBrandLibrary(slug);
       const items = listLibraryItems(synced.brand.id);
-      json(res, 200, { brand: synced.brand, items });
+      json(res, 200, { brand: synced.brand, items, shared: verifyLibrary(slug).shared });
     } catch (err) { json(res, 409, { error: err.message }); }
     return true;
   }
 
   if (pathname === '/api/engine/library/verify' && req.method === 'GET') {
     try { json(res, 200, verifyLibrary(searchParams.get('brand') || 'sapun')); } catch (err) { json(res, 409, { error: err.message }); }
+    return true;
+  }
+
+  const sharedMatch = pathname.match(/^\/api\/engine\/library\/brand\/([^/]+)\/approve-shared$/);
+  if (sharedMatch && req.method === 'POST') {
+    try { json(res, 200, { shared: ensureBrandShareLocked(sharedMatch[1], { relock: true }) }); }
+    catch (err) { json(res, 409, { error: err.message }); }
     return true;
   }
 
@@ -234,6 +241,7 @@ export async function handleEngineApi({ req, res, pathname, searchParams, json, 
         brandSlug: body.brand || project.brand_id || 'sapun',
         contentId,
         beforeUrl,
+        mode: body.mode === 'candidates' ? 'candidates' : 'approved',
       }));
       json(res, 202, { jobId: job.id });
       return true;

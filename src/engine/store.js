@@ -83,6 +83,12 @@ CREATE TABLE IF NOT EXISTS library_items (
   updated_at TEXT NOT NULL,
   UNIQUE(brand_id, kind, slug)
 );
+CREATE TABLE IF NOT EXISTS brand_hashes (
+  brand_id TEXT PRIMARY KEY REFERENCES brands(id) ON DELETE CASCADE,
+  files_json TEXT NOT NULL DEFAULT '[]',
+  stack_json TEXT NOT NULL DEFAULT '{}',
+  recorded_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS library_hashes (
   id TEXT PRIMARY KEY,
   item_id TEXT NOT NULL REFERENCES library_items(id) ON DELETE CASCADE,
@@ -252,6 +258,19 @@ export function saveLibraryHashes(itemId, hashes) {
   const now = new Date().toISOString();
   const stmt = db.prepare('INSERT INTO library_hashes (id, item_id, file, sha256, recorded_at) VALUES (?,?,?,?,?)');
   for (const h of hashes) stmt.run(`${itemId}:${h.file}`, itemId, h.file, h.sha256, now);
+}
+
+export function saveBrandHashes(brandId, files, stack) {
+  const now = new Date().toISOString();
+  engineDb().prepare(`INSERT INTO brand_hashes (brand_id, files_json, stack_json, recorded_at) VALUES (?,?,?,?)
+    ON CONFLICT(brand_id) DO UPDATE SET files_json=excluded.files_json, stack_json=excluded.stack_json, recorded_at=excluded.recorded_at`)
+    .run(brandId, JSON.stringify(files || []), JSON.stringify(stack || {}), now);
+}
+
+export function getBrandHashes(brandId) {
+  const row = engineDb().prepare('SELECT * FROM brand_hashes WHERE brand_id = ?').get(brandId);
+  if (!row) return null;
+  return { files: parse(row.files_json, []), stack: parse(row.stack_json, {}), recordedAt: row.recorded_at };
 }
 
 export function getLibraryHashes(itemId) {

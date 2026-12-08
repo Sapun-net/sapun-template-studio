@@ -155,3 +155,33 @@ test('pixel diff is zero for identical screenshots and detects a changed tile', 
   assert.equal(diffPng(a, b).changed_tiles_pct, 0);
   assert.ok(diffPng(a, c).changed_tiles_pct > 50);
 });
+
+/* --- composition acceptance gating --- */
+
+import { evaluateComposition } from '../src/engine/layout/engine.js';
+
+const okSection = { pattern: 'text-block', overflowX: false, fit: { ok: true, reasons: [] } };
+const okVerification = { 1440: { docOverflowX: false, sections: [okSection] }, 390: { docOverflowX: false, sections: [okSection] } };
+const okShots = { 1440: 'a.png', 390: 'b.png' };
+const base = { decisions: [{}, {}], expectedSections: 2, shots: okShots, shotsExist: () => true };
+
+test('composition is PASS only when every mandatory check passes', () => {
+  assert.deepEqual(evaluateComposition({ ...base, verification: okVerification }), []);
+});
+
+test('overflow at any width makes the composition FAIL', () => {
+  const f = evaluateComposition({ ...base, verification: { ...okVerification, 768: { docOverflowX: true, sections: [okSection] } } });
+  assert.ok(f.some((x) => /768px.*переполнение/.test(x)));
+});
+
+test('a section that violates its contract makes the composition FAIL', () => {
+  const broken = { ...okVerification, 1440: { docOverflowX: false, sections: [{ ...okSection, fit: { ok: false, reasons: ['«heading»: 3 строк > 2'] } }] } };
+  const f = evaluateComposition({ ...base, verification: broken });
+  assert.ok(f.some((x) => /heading/.test(x)));
+});
+
+test('missing screenshots or missing sections make the composition FAIL', () => {
+  const f = evaluateComposition({ ...base, verification: okVerification, decisions: [{}], shots: { 1440: 'a.png' }, shotsExist: (file) => Boolean(file) });
+  assert.ok(f.some((x) => /1 из 2/.test(x)));
+  assert.ok(f.some((x) => /снимок 390px/.test(x)));
+});

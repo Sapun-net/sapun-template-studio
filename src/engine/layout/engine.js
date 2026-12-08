@@ -5,6 +5,7 @@ import { MEDIA_DIR, ensureDir, sha256, nowIso } from '../../util.js';
 import { loadBrand, listPatterns, loadContent, renderSection, buildDocument } from './render.js';
 import { measureComposition } from './measure-in-page.js';
 import { saveCompositionPlan } from '../store.js';
+import { approvedPatternSlugs } from '../library.js';
 
 const PATTERN_FOR_TYPE = {
   'hero-text': ['hero-text', 'text-block'],
@@ -76,11 +77,51 @@ async function measureHtml(page, html, width, selector) {
 const SCREENSHOT_WIDTHS = [1440, 390];
 
 /**
+ * Mandatory acceptance checks for a composition.
+ * Any non-empty result means the build is FAIL, never PASS.
+ */
+export function evaluateComposition({ verification = {}, decisions = [], expectedSections = 0, shots = {}, shotsExist = () => true }) {
+  const failures = [];
+  const widths = Object.keys(verification);
+  if (!widths.length) failures.push('ни одна ширина не измерена');
+  for (const [width, v] of Object.entries(verification)) {
+    if (v.docOverflowX) failures.push(`${width}px: горизонтальное переполнение документа`);
+    if (!v.sections?.length) failures.push(`${width}px: секции не измерены`);
+    for (const s of v.sections || []) {
+      if (s.overflowX) failures.push(`${width}px · ${s.pattern}: переполнение секции`);
+      if (!s.fit?.ok) failures.push(`${width}px · ${s.pattern}: ${(s.fit?.reasons || ['контракт не подтверждён']).join('; ')}`);
+    }
+  }
+  if (decisions.length !== expectedSections) failures.push(`собрано ${decisions.length} из ${expectedSections} секций`);
+  for (const width of SCREENSHOT_WIDTHS) {
+    if (!shotsExist(shots[width])) failures.push(`не снят снимок ${width}px`);
+  }
+  return failures;
+}
+
+/**
  * Build a composition from approved patterns under measured content fit.
  */
-export async function buildComposition({ projectId, brandSlug = 'sapun', contentId, beforeUrl = '', widths = [320, 390, 768, 1024, 1440, 1920] }) {
+export async function buildComposition({ projectId, brandSlug = 'sapun', contentId, beforeUrl = '', widths = [320, 390, 768, 1024, 1440, 1920], mode = 'approved' }) {
+  const approvedMode = mode !== 'candidates';
+  let allowed = null;
+  if (approvedMode) {
+    const gate = approvedPatternSlugs(brandSlug);
+    if (!gate.ok) {
+      return {
+        status: 'NOT_APPROVED',
+        mode: 'approved',
+        message: gate.reason,
+        verification: gate.verification,
+        hint: 'Утверждённая сборка использует только locked-компоненты с проверенными хешами. Утвердите компоненты во вкладке «Библиотека» или переключитесь в режим кандидатов.',
+      };
+    }
+    allowed = new Set(gate.slugs);
+  }
+
   const { brand, baseCss } = loadBrand(brandSlug);
-  const patterns = listPatterns(brandSlug);
+  const allPatterns = listPatterns(brandSlug);
+  const patterns = allowed ? allPatterns.filter((p) => allowed.has(p.slug)) : allPatterns;
   if (!patterns.length) throw new Error('В библиотеке нет утверждённых секций');
   const content = loadContent(brandSlug, contentId);
 
@@ -149,9 +190,10 @@ export async function buildComposition({ projectId, brandSlug = 'sapun', content
     const verification = {};
     for (const width of widths) {
       const measured = await measureHtml(page, html, width, '[data-pattern]');
-      const perSection = measured.blocks.map((b, idx) => ({
+      const perSection = measured.blocks.map((b) => ({
         pattern: b.pattern, variant: b.variant,
-        fit: evaluateFit(b, patterns.find((p) => p.slug === b.pattern)?.manifest || {}, 'verify'),
+        // full contract is mandatory at the design width; narrower widths must not overflow
+        fit: evaluateFit(b, patterns.find((p) => p.slug === b.pattern)?.manifest || {}, width >= 1440 ? 'design' : 'verify'),
         overflowX: b.overflowX,
         headingLines: b.slots?.heading?.lines || 0,
         bodyLines: b.slots?.body?.lines || 0,
@@ -188,6 +230,16 @@ export async function buildComposition({ projectId, brandSlug = 'sapun', content
       await ctx.close();
     }
 
+    // PASS is granted only when every mandatory browser check passed.
+    const failures = evaluateComposition({
+      verification,
+      decisions,
+      expectedSections: content.sections.length,
+      shots,
+      shotsExist: (file) => Boolean(file && fs.existsSync(file) && fs.statSync(file).size > 1000),
+    });
+
+    const status = failures.length ? 'FAIL' : 'PASS';
     const compare = comparisonHtml({ content, decisions, verification, shots, planId });
     fs.writeFileSync(path.join(outDir, 'compare.html'), compare);
 
@@ -198,12 +250,14 @@ export async function buildComposition({ projectId, brandSlug = 'sapun', content
       contentHash: sha256(fs.readFileSync(content.path, 'utf8')),
       chain: decisions.map((d) => ({ type: d.type, pattern: d.pattern, variant: d.variant, fit: 'PASS' })),
       measurements: verification,
-      status: 'rendered',
+      status: status === 'PASS' ? 'rendered' : 'failed',
       previewPath: path.join(outDir, 'preview.html'),
     });
 
     return {
-      status: 'PASS',
+      status,
+      mode: approvedMode ? 'approved' : 'candidates',
+      failures,
       planId: planDbId,
       htmlHash,
       dir: outDir,

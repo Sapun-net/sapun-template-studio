@@ -17,6 +17,8 @@ export const PROTECTED_PATTERNS = [
   // Design Library: approved brand rules, manifests, hashes and baselines are owner-controlled
   /(^|\/)library\/[^/]+\/brand\.json$/i,
   /(^|\/)library\/[^/]+\/(sections|components|pages)\/[^/]+\/(section|component|page)\.json$/i,
+  /(^|\/)library\/[^/]+\/base\.css$/i,
+  /(^|\/)library\/[^/]+\/content\//i,
   /(^|\/)library\/[^/]+\/library\.lock\.json$/i,
   /(^|\/)library\/[^/]+\/baselines\//i,
 ];
@@ -25,6 +27,8 @@ export const PROTECTED_DESCRIPTION = [
   'docs/template-reference/** (эталоны и скриншоты шаблона)',
   'library/<brand>/brand.json (токены, пороги и замысел бренда)',
   'library/<brand>/{sections,components,pages}/**/(section|component|page).json (манифесты утверждённых компонентов)',
+  'library/<brand>/base.css (общие базовые стили бренда)',
+  'library/<brand>/content/** (утверждённые тексты для сборки)',
   'library/<brand>/library.lock.json и library/<brand>/baselines/** (хеши и эталонные снимки)',
 ];
 export const PROTECTED_ERROR = /Защищённый TEMPLATE-LOCK\.md изменён агентом/;
