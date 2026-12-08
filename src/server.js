@@ -1319,6 +1319,34 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+
+/* ---------------- isolated origin for third-party template code ----------------
+   Discovered templates and built previews are third-party code. They are served
+   from a separate origin with no CORS, so a template script cannot read studio
+   APIs, local services or SAPUN data even when it runs in an iframe. */
+const ISOLATED_PORT = Number(process.env.STUDIO_ISOLATED_PORT || PORT + 2);
+const ISOLATED_ROOT = path.join(DATA_DIR, 'media', 'discovered');
+const PREVIEW_ROOT = path.join(DATA_DIR, 'previews');
+
+const isolatedServer = http.createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url, `http://${HOST}:${ISOLATED_PORT}`);
+    let pathname;
+    try { pathname = decodeURIComponent(url.pathname); } catch { res.writeHead(400); res.end('bad path'); return; }
+    const isPreview = pathname.startsWith('/previews/');
+    const file = safeJoin(isPreview ? PREVIEW_ROOT : ISOLATED_ROOT, isPreview ? pathname.slice('/previews'.length) : pathname);
+    if (!file) { res.writeHead(400); res.end('bad path'); return; }
+    res.setHeader('x-content-type-options', 'nosniff');
+    res.setHeader('content-security-policy', "default-src 'self' data: blob: https: 'unsafe-inline' 'unsafe-eval'");
+    await fileResponse(res, file);
+  } catch (err) {
+    res.writeHead(404); res.end('not found');
+  }
+});
+isolatedServer.listen(ISOLATED_PORT, HOST, () => {
+  console.log(`Изолированный просмотр шаблонов: http://${HOST}:${ISOLATED_PORT}`);
+});
+
 getDb();
 reconcileRuntimes(listRuntimes()).catch((err) => console.error('[runtime reconcile]', err));
 server.listen(PORT, HOST, () => {
@@ -1329,6 +1357,7 @@ server.listen(PORT, HOST, () => {
 async function shutdown() {
   try { await stopAllRuntimes(); } catch { /* best effort */ }
   try { await stopAllWorktreePreviews(); } catch { /* best effort */ }
+  try { isolatedServer.close(); } catch { /* best effort */ }
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 3000).unref();
 }

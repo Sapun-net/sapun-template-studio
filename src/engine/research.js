@@ -9,11 +9,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import * as cheerio from 'cheerio';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const DATA = process.env.STUDIO_DATA_DIR ? path.join(process.env.STUDIO_DATA_DIR, 'media') : path.join(ROOT, 'data', 'media');
 const DISCOVERED = path.join(ROOT, 'library', 'discovered');
+const APPROVED = path.join(ROOT, 'library', 'approved');
 const KNOWLEDGE = process.env.SAPUN_KNOWLEDGE_DIR || path.join(os.homedir(), 'Developer', 'ai-knowledge');
 
 const ALLOWED_LICENSES = new Set(['MIT', 'Apache-2.0', 'BSD-3-Clause', 'BSD-2-Clause', 'CC0-1.0', 'CC-BY-3.0', 'CC-BY-4.0', 'ISC', 'Unlicense']);
@@ -44,7 +46,11 @@ export function loadCatalog() {
   for (const [key, file] of Object.entries(files)) {
     if (!fs.existsSync(file)) { out.files[key] = { path: file, missing: true }; continue; }
     const text = fs.readFileSync(file, 'utf8');
-    out.files[key] = { path: file, bytes: text.length, html_hash: sha256(file).slice(0, 12) };
+    out.files[key] = { path: file, bytes: text.length, content_hash: sha256(text).slice(0, 12) };
+    // Помимо таблиц каталог содержит обычные markdown-ссылки — берём и их.
+    for (const m of text.matchAll(/\[([^\]]{2,80})\]\((https?:[^)\s]+)\)/g)) {
+      out.entries.push({ source: key, name: m[1].replace(/[*`]/g, '').trim(), url: m[2], raw: m[0].slice(0, 200) });
+    }
     const rows = text.split('\n').filter((l) => l.trim().startsWith('|'));
     for (const row of rows) {
       const cells = row.split('|').map((c) => c.trim()).filter(Boolean);
@@ -202,16 +208,113 @@ async function hasStaticEntry(repoUrl) {
   return false;
 }
 
-export async function collectCandidates(brief) {
-  const results = [];
-  for (const fn of [html5upCandidates, startBootstrapCandidates, () => githubTopicalCandidates(brief)]) {
-    try { results.push(...await fn(brief)); } catch (err) { results.push({ error: err.message, source: fn.name }); }
+
+/* ---------------- sources derived from the canonical catalogue ---------------- */
+
+const ADAPTERS = {
+  'html5up.net': { id: 'html5up', name: 'HTML5 UP', run: () => html5upCandidates() },
+  'startbootstrap.com': { id: 'startbootstrap', name: 'Start Bootstrap', run: () => startBootstrapCandidates() },
+  'tailwindtoolbox.com': { id: 'tailwindtoolbox', name: 'TailwindToolbox', run: () => githubOrgCandidates('TailwindToolbox', 'TailwindToolbox') },
+  'flowbite.com': { id: 'flowbite', name: 'Flowbite', run: () => githubOrgCandidates('themesberg', 'Flowbite', { repoFilter: /flowbite$/i }) },
+  'preline.co': { id: 'preline', name: 'Preline UI', run: () => githubOrgCandidates('htmlstreamofficial', 'Preline', { repoFilter: /preline/i }) },
+  'ui.shadcn.com': { id: 'shadcn', name: 'shadcn/ui', run: () => githubOrgCandidates('shadcn-ui', 'shadcn/ui', { repoFilter: /^ui$/i }) },
+};
+
+async function githubOrgCandidates(org, label, { repoFilter = null } = {}) {
+  const repos = await fetchJson(`https://api.github.com/search/repositories?q=org:${org}&per_page=100`);
+  return (repos.items || [])
+    .filter((r) => ALLOWED_LICENSES.has(r.license?.spdx_id || ''))
+    .filter((r) => (repoFilter ? repoFilter.test(r.name) : true))
+    .slice(0, 40)
+    .map((r) => ({
+      id: `${org}-${r.name}`.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+      source: org.toLowerCase(), sourceName: label,
+      name: r.name, url: r.html_url,
+      download: `https://github.com/${r.full_name}/archive/refs/heads/${r.default_branch}.zip`,
+      license: r.license.spdx_id, kind: 'component-library', stars: r.stargazers_count,
+      meta: `${r.description || ''} ★${r.stargazers_count}`.slice(0, 300),
+    }));
+}
+
+async function repoCandidate(owner, repo) {
+  const r = await fetchJson(`https://api.github.com/repos/${owner}/${repo}`);
+  if (!ALLOWED_LICENSES.has(r.license?.spdx_id || '')) return [];
+  return [{
+    id: `${owner}-${repo}`.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+    source: 'github-repo', sourceName: `${owner}/${repo}`, name: r.name, url: r.html_url,
+    download: `https://github.com/${r.full_name}/archive/refs/heads/${r.default_branch}.zip`,
+    license: r.license.spdx_id, kind: 'full-template', stars: r.stargazers_count,
+    meta: `${r.description || ''} ★${r.stargazers_count}`.slice(0, 300),
+  }];
+}
+
+export function sourcesFromCatalog() {
+  const catalog = loadCatalog();
+  const registry = readJson(path.join(ROOT, 'library', 'registry', 'sources.json'), { sources: [] });
+  const entries = [...catalog.entries];
+  for (const s of registry.sources) {
+    if (!s.code) continue;
+    entries.push({ source: 'registry', name: s.name, url: s.repo || s.url });
   }
-  const list = results.filter((c) => !c.error);
+  const seen = new Map();
+  for (const entry of entries) {
+    let host = '';
+    try { host = new URL(entry.url).host; } catch { continue; }
+    let adapter = ADAPTERS[host];
+    let repo = null;
+    const gh = entry.url.match(/github\.com\/([^/]+)\/([^/\s]+)/);
+    if (!adapter && gh) {
+      const owner = gh[1];
+      const name = gh[2].replace(/\.git$/, '');
+      if (/^(GreatStackDev|thefrontkit)$/i.test(owner)) repo = { owner, repo: name };
+      else if (/^StartBootstrap$/i.test(owner)) adapter = ADAPTERS['startbootstrap.com'];
+      else repo = { owner, repo: name };
+    }
+    const id = adapter ? adapter.id : repo ? `${repo.owner}/${repo.repo}`.toLowerCase() : null;
+    if (!id || seen.has(id)) continue;
+    seen.set(id, {
+      id,
+      name: adapter ? adapter.name : `${repo.owner}/${repo.repo}`,
+      kind: adapter ? 'adapter' : 'repo',
+      catalogSource: entry.source,
+      catalogName: entry.name,
+      url: entry.url,
+    });
+  }
+  return [...seen.values()];
+}
+
+export async function collectFromCatalog(brief) {
+  const sources = sourcesFromCatalog();
+  const out = [];
+  const errors = [];
+  for (const src of sources) {
+    try {
+      if (src.kind === 'adapter') {
+        const adapter = Object.values(ADAPTERS).find((a) => a.id === src.id);
+        if (!adapter) continue;
+        out.push(...await adapter.run());
+      } else {
+        const [owner, repo] = src.id.split('/');
+        out.push(...await repoCandidate(owner, repo));
+      }
+    } catch (err) { errors.push({ source: src.name, error: err.message }); }
+  }
+  // Тематический поиск GitHub остаётся частью живого поиска, а не отдельным «источником».
+  try { out.push(...await githubTopicalCandidates(brief)); } catch (err) { errors.push({ source: 'github search', error: err.message }); }
+  return { candidates: out, sources, errors };
+}
+
+export async function collectCandidates(brief) {
+  const { candidates, sources, errors } = await collectFromCatalog(brief);
+  const list = candidates.filter((c) => !c.error);
   // Тематические находки из GitHub берём только если шаблон статический: иначе его нельзя показать без сборки.
   const topical = list.filter((c) => c.source === 'github');
   for (const c of topical.slice(0, 6)) c.static = await hasStaticEntry(c.url);
-  return list.filter((c) => c.source !== 'github' || c.static);
+  const result = list.filter((c) => c.source !== 'github' || c.static);
+  result.sources = sources;
+  result.errors = errors;
+  return result;
 }
 
 export async function rankCandidates(brief, candidates) {
@@ -255,8 +358,12 @@ function slugify(s) {
   return String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'template';
 }
 
-export async function importCandidate(candidate, { browser } = {}) {
+export async function importCandidate(candidate, { browser, force = false } = {}) {
   const id = slugify(candidate.id || candidate.name);
+  const approvedFile = path.join(APPROVED, `discovered-${id}.json`);
+  if (fs.existsSync(approvedFile) && !force) {
+    throw new Error('Этот шаблон уже утверждён — повторный импорт перезаписал бы утверждённые ресурсы. Нужна новая версия или снятие утверждения.');
+  }
   const dir = path.join(DATA, 'discovered', id);
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
@@ -332,8 +439,13 @@ export async function importCandidate(candidate, { browser } = {}) {
   return record;
 }
 
+export function isolatedOrigin() {
+  const port = Number(process.env.STUDIO_ISOLATED_PORT || (Number(process.env.PORT || 4199) + 2));
+  return `http://127.0.0.1:${port}`;
+}
+
 export async function captureShots(id, browser) {
-  const url = `http://127.0.0.1:${process.env.PORT || 4199}/media/discovered/${id}/index.html`;
+  const url = `${isolatedOrigin()}/${id}/index.html`;
   const shots = {};
   const page = await browser.newPage();
   for (const width of [1440, 390]) {
@@ -351,7 +463,40 @@ export async function captureShots(id, browser) {
   return shots;
 }
 
-const APPROVED = path.join(ROOT, 'library', 'approved');
+export function registerBuiltApp(candidate, preview) {
+  const id = slugify(candidate.id || candidate.name);
+  const dir = path.join(DATA, 'previews', id);
+  const files = [];
+  const walk = (d, prefix = '') => {
+    for (const it of fs.readdirSync(d, { withFileTypes: true })) {
+      if (['node_modules', '.next', '.git', 'dist'].includes(it.name)) continue;
+      const rel = path.join(prefix, it.name);
+      if (it.isFile()) files.push({ file: rel, hash: sha256(fs.readFileSync(path.join(d, it.name))) });
+      else if (it.isDirectory()) walk(path.join(d, it.name), rel);
+    }
+  };
+  try { walk(dir); } catch { /* частичная копия */ }
+  const record = {
+    id,
+    kind: 'app',
+    title: candidate.name,
+    source: { label: candidate.sourceName, url: candidate.url, license: candidate.license },
+    sourceId: candidate.source,
+    reason: candidate.reason || '',
+    meta: candidate.meta || '',
+    importedAt: new Date().toISOString(),
+    framework: preview.framework,
+    previewUrl: preview.url,
+    entry: null,
+    files: files.slice(0, 400),
+    fileCount: files.length,
+    bundleHash: sha256(files.map((f) => `${f.file}:${f.hash}`).join('\n')),
+    licenseSnippet: '',
+    shots: preview.shots || {},
+  };
+  writeJson(path.join(DISCOVERED, `${id}.json`), record);
+  return record;
+}
 
 export function approveDiscovered(id, { by = 'owner' } = {}) {
   const record = readJson(path.join(DISCOVERED, `${id}.json`), null);
@@ -367,6 +512,9 @@ export function approveDiscovered(id, { by = 'owner' } = {}) {
     return out;
   };
   const files = walk(dir);
+  const entryRel = record.entry || 'index.html';
+  let slots = [];
+  try { slots = extractSlots(fs.readFileSync(path.join(dir, entryRel), 'utf8')); } catch { /* входной файл мог не сохраниться */ }
   const frozen = {
     id: `discovered-${id}`,
     kind: 'discovered-template',
@@ -378,7 +526,8 @@ export function approveDiscovered(id, { by = 'owner' } = {}) {
     files,
     fileCount: files.length,
     shots: record.shots,
-    entry: record.entry,
+    entry: entryRel,
+    slots,
     protects: ['HTML', 'CSS', 'шрифты', 'изображения', 'скрипты и прочие ресурсы шаблона'],
   };
   writeJson(path.join(APPROVED, `${frozen.id}.json`), frozen);
@@ -402,6 +551,78 @@ export function verifyDiscovered(id) {
   return { ok: changed.length === 0, checked: frozen.files.length, changed };
 }
 
+
+/* ---------------- slots and reusable composition ---------------- */
+
+export function extractSlots(html) {
+  const $ = cheerio.load(html);
+  const slots = [];
+  $('h1,h2,h3,h4,p,li,button,a').each((i, el) => {
+    const node = $(el);
+    if (node.children().length) return;            // берём только листовые узлы
+    const text = node.text().trim().replace(/\s+/g, ' ');
+    if (text.length < 12) return;
+    if (node.closest('script,style,noscript').length) return;
+    slots.push({ index: slots.length, tag: el.tagName.toLowerCase(), text: text.slice(0, 180) });
+  });
+  return slots;
+}
+
+function applySlots(html, content) {
+  const $ = cheerio.load(html);
+  const slots = extractSlots(html);
+  const stretched = [];
+  let applied = 0;
+  let i = 0;
+  $('h1,h2,h3,h4,p,li,button,a').each((_, el) => {
+    const node = $(el);
+    if (node.children().length) return;
+    const text = node.text().trim().replace(/\s+/g, ' ');
+    if (text.length < 12 || node.closest('script,style,noscript').length) return;
+    const value = content?.[i] ?? content?.[String(i)];
+    i += 1;
+    if (typeof value === 'string' && value.trim()) {
+      const length = value.trim().length;
+      // Короткие элементы (ссылки, кнопки) не выдерживают длинную подпись — это признак
+      // того, что композиция не подходит под содержание.
+      if (['a', 'button'].includes(el.tagName.toLowerCase()) && length > text.length * 2.2 + 6) {
+        stretched.push({ index: i, tag: el.tagName.toLowerCase(), was: text.slice(0, 40), now: value.trim().slice(0, 40) });
+      }
+      node.text(value.trim());
+      applied += 1;
+    }
+  });
+  return { html: $.html(), slots, applied, stretched };
+}
+
+export function composeDiscovered(id, content) {
+  const frozen = readJson(path.join(APPROVED, `discovered-${id}.json`), null);
+  if (!frozen) throw new Error('Шаблон не утверждён — сборка возможна только из утверждённой версии');
+  const integrity = verifyDiscovered(id);
+  if (!integrity.ok) throw new Error(`Утверждённые ресурсы изменены: ${integrity.changed.map((c) => c.file).join(', ')}`);
+  const srcDir = path.join(DATA, 'discovered', id);
+  const entryRel = frozen.entry || 'index.html';
+  const entryFile = path.join(srcDir, entryRel);
+  if (!fs.existsSync(entryFile)) throw new Error('В утверждённом шаблоне нет входного файла');
+  const key = sha256(JSON.stringify(content || {})).slice(0, 12);
+  const outRel = path.join('composed', `${id}-${key}`);
+  const outDir = path.join(DATA, 'discovered', outRel);
+  fs.rmSync(outDir, { recursive: true, force: true });
+  fs.cpSync(srcDir, outDir, { recursive: true });
+  const { html, slots, applied, stretched } = applySlots(fs.readFileSync(entryFile, 'utf8'), content);
+  fs.writeFileSync(path.join(outDir, entryRel), html);
+  return {
+    id: `discovered-${id}`,
+    title: frozen.title,
+    url: `/${outRel.split(path.sep).join('/')}/${entryRel.split(path.sep).join('/')}`,
+    slots: slots.length,
+    applied,
+    stretched,
+    key,
+    source: frozen.source,
+  };
+}
+
 export function listDiscovered() {
   if (!fs.existsSync(DISCOVERED)) return [];
   return fs.readdirSync(DISCOVERED)
@@ -412,5 +633,5 @@ export function listDiscovered() {
 }
 
 export function researchStatus() {
-  return { catalog: loadCatalog().files, knowledgeDir: KNOWLEDGE, discovered: listDiscovered().length };
+  return { catalog: loadCatalog().files, knowledgeDir: KNOWLEDGE, discovered: listDiscovered().length, isolatedOrigin: isolatedOrigin(), sources: sourcesFromCatalog() };
 }

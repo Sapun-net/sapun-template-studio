@@ -11,8 +11,10 @@ import { saveComparison, listComparisons } from './store.js';
 import { syncBrandLibrary, approveItem, verifyLibrary, ensureBrandShareLocked } from './library.js';
 import { listProfessional, renderProfessionalView, renderCompare, decideProfessional, addProfessionalSource, professionalAsset } from './professional.js';
 import { discover, freezeApproved, unfreezeApproved, listApproved, approvedSlots, composeApproved, composedView } from './discover.js';
-import { understandBrief, collectCandidates, rankCandidates, importCandidate, listDiscovered, researchStatus, loadCatalog, approveDiscovered, verifyDiscovered } from './research.js';
+import { understandBrief, collectCandidates, rankCandidates, importCandidate, listDiscovered, researchStatus, loadCatalog, approveDiscovered, verifyDiscovered, composeDiscovered, extractSlots } from './research.js';
 import { chromium } from 'playwright-core';
+import { buildPreview, listPreviews, stopPreview } from './build-preview.js';
+import { registerBuiltApp } from './research.js';
 import { loadBrand, loadPattern, renderSection, buildDocument } from './layout/render.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -115,10 +117,125 @@ export async function handleEngineApi({ req, res, pathname, searchParams, json, 
     return true;
   }
 
+  /* ---------- isolated build preview (React / Next / Vite) ---------- */
+
+  if (pathname === '/api/engine/previews' && req.method === 'GET') {
+    json(res, 200, { items: listPreviews() });
+    return true;
+  }
+
+  if (pathname === '/api/engine/previews/build' && req.method === 'POST') {
+    const body = await readBody(req);
+    const id = String(body.id || '').trim();
+    const url = String(body.url || '').trim();
+    if (!id || !url) { json(res, 400, { error: 'Нужны id и url архива' }); return true; }
+    const job = startJob('preview-build', async (progress) => {
+      progress({ done: 0, total: 3, step: 'установка зависимостей' });
+      const browser = await chromium.launch({ channel: 'chrome', headless: true });
+      try {
+        const rec = await buildPreview(id, url, { browser });
+        progress({ done: 3, total: 3, step: 'готово' });
+        return rec;
+      } finally { await browser.close(); }
+    });
+    json(res, 200, { jobId: job.id });
+    return true;
+  }
+
+  const previewStop = pathname.match(/^\/api\/engine\/previews\/([^/]+)\/stop$/);
+  if (previewStop && req.method === 'POST') {
+    json(res, 200, stopPreview(decodeURIComponent(previewStop[1])));
+    return true;
+  }
+
   /* ---------- dynamic research ---------- */
 
   if (pathname === '/api/engine/research/status' && req.method === 'GET') {
     json(res, 200, researchStatus());
+    return true;
+  }
+
+  if (pathname === '/api/engine/compose/best' && req.method === 'POST') {
+    const body = await readBody(req);
+    const ids = Array.isArray(body.ids) ? body.ids.slice(0, 6) : [];
+    const content = body.content || {};
+    if (!ids.length) { json(res, 400, { error: 'Укажите композиции для сравнения' }); return true; }
+    const origin = `http://127.0.0.1:${process.env.STUDIO_ISOLATED_PORT || (Number(process.env.PORT || 4199) + 2)}`;
+    const browser = await chromium.launch({ channel: 'chrome', headless: true });
+    const results = [];
+    try {
+      const page = await browser.newPage();
+      for (const id of ids) {
+        try {
+          const composed = composeDiscovered(id, content);
+          const issues = [];
+          for (const width of [1440, 390]) {
+            await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+            await page.goto(origin + composed.url, { waitUntil: 'networkidle', timeout: 30000 });
+            await page.waitForTimeout(500);
+            const found = await page.evaluate(() => {
+              const out = [];
+              if (document.documentElement.scrollWidth - window.innerWidth > 1) out.push(`переполнение ${document.documentElement.scrollWidth - window.innerWidth}px`);
+              for (const el of document.querySelectorAll('h1,h2,h3,p,li,a,button')) {
+                if (el.children.length) continue;
+                const s = getComputedStyle(el);
+                if (/(hidden|clip)/.test(s.overflow) && el.scrollWidth > el.clientWidth + 2) out.push(`обрезан текст: ${el.textContent.trim().slice(0, 35)}`);
+              }
+              return out.slice(0, 6);
+            });
+            issues.push(...found.map((f) => `${width}: ${f}`));
+          }
+          const coverage = composed.slots ? composed.applied / composed.slots : 0;
+          const stretched = composed.stretched || [];
+          results.push({ id, title: composed.title, key: composed.key, url: composed.url, slots: composed.slots, applied: composed.applied, coverage, issues, stretched, ok: issues.length === 0 && stretched.length === 0, score: (issues.length ? 100 : 0) + stretched.length * 5 + (1 - coverage) * 10 });
+        } catch (err) { results.push({ id, error: err.message, score: 999 }); }
+      }
+    } finally { await browser.close(); }
+    results.sort((a, b) => a.score - b.score);
+    json(res, 200, { best: results[0] || null, ranking: results });
+    return true;
+  }
+
+  const discSlots = pathname.match(/^\/api\/engine\/discovered\/([^/]+)\/slots$/);
+  if (discSlots && req.method === 'GET') {
+    const id = decodeURIComponent(discSlots[1]);
+    const file = path.join(DATA_DIR, 'media', 'discovered', id, 'index.html');
+    try { json(res, 200, { id, slots: extractSlots(fs.readFileSync(file, 'utf8')) }); }
+    catch (err) { json(res, 404, { error: err.message }); }
+    return true;
+  }
+
+  const discCompose = pathname.match(/^\/api\/engine\/discovered\/([^/]+)\/compose$/);
+  if (discCompose && req.method === 'POST') {
+    const body = await readBody(req);
+    const id = decodeURIComponent(discCompose[1]);
+    try {
+      const result = composeDiscovered(id, body.content || {});
+      const origin = `http://127.0.0.1:${process.env.STUDIO_ISOLATED_PORT || (Number(process.env.PORT || 4199) + 2)}`;
+      const browser = await chromium.launch({ channel: 'chrome', headless: true });
+      try {
+        const page = await browser.newPage();
+        result.verification = {};
+        for (const width of [1440, 390]) {
+          await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+          await page.goto(origin + result.url, { waitUntil: 'networkidle', timeout: 30000 });
+          await page.waitForTimeout(700);
+          const issues = await page.evaluate(() => {
+            const out = [];
+            if (document.documentElement.scrollWidth - window.innerWidth > 1) out.push(`горизонтальное переполнение ${document.documentElement.scrollWidth - window.innerWidth}px`);
+            for (const el of document.querySelectorAll('h1,h2,h3,p,li,a,button')) {
+              if (el.children.length) continue;
+              const s = getComputedStyle(el);
+              if (/(hidden|clip)/.test(s.overflow) && el.scrollWidth > el.clientWidth + 2) out.push(`обрезан текст: ${el.textContent.trim().slice(0, 40)}`);
+            }
+            return out.slice(0, 8);
+          });
+          result.verification[width] = { ok: issues.length === 0, issues };
+        }
+        result.verification.ok = Object.values(result.verification).every((v) => v?.ok);
+      } finally { await browser.close(); }
+      json(res, 200, result);
+    } catch (err) { json(res, 409, { error: err.message }); }
     return true;
   }
 
@@ -159,7 +276,16 @@ export async function handleEngineApi({ req, res, pathname, searchParams, json, 
       try {
         for (const [i, pick] of picks.entries()) {
           try { imported.push(await importCandidate(pick, { browser })); }
-          catch (err) { imported.push({ ...pick, error: err.message }); }
+          catch (err) {
+            // Статическую страницу собрать нельзя — для React/Next собираем изолированное превью.
+            if (/index\.html|package\.json|лиценз/i.test(err.message) && pick.download) {
+              try {
+                progress({ done: 3, total: 4, step: `сборка ${pick.name}` });
+                const preview = await buildPreview(pick.id || pick.name, pick.download, { browser });
+                imported.push(registerBuiltApp(pick, preview));
+              } catch (buildErr) { imported.push({ ...pick, error: `${err.message}; сборка: ${buildErr.message}` }); }
+            } else imported.push({ ...pick, error: err.message });
+          }
           progress({ done: 3, total: 4, step: `импорт ${i + 1}/${picks.length}` });
         }
       } finally { await browser.close(); }

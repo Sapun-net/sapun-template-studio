@@ -1,0 +1,426 @@
+{
+  "id": "greatstackdev-quickcart",
+  "kind": "app",
+  "title": "QuickCart",
+  "source": {
+    "label": "greatstackdev/quickcart",
+    "url": "https://github.com/GreatStackDev/QuickCart",
+    "license": "MIT"
+  },
+  "sourceId": "github-repo",
+  "reason": "Открытый e-commerce шаблон на Next и Tailwind с минимальным современным адаптивным лейаутом для запуска магазина.",
+  "meta": "QuickCart is a free and open-source e-commerce template built using Next and Tailwind . It features a minimal, modern & responsive layout to help you launch your store with ease. ★184",
+  "importedAt": "2026-12-08T15:01:33.065Z",
+  "framework": "next",
+  "previewUrl": "http://127.0.0.1:4310",
+  "entry": null,
+  "files": [
+    {
+      "file": "QuickCart-main/.env",
+      "hash": "bc2f5144ffb2bb996e8a19e07a694ffaaf74b667996fe4180851a146b025cbb7"
+    },
+    {
+      "file": "QuickCart-main/.gitignore",
+      "hash": "f445a627b7bc6a98e1f083de56b271fe24c9d825666fe0bd9a0a3e57f31b0da5"
+    },
+    {
+      "file": "QuickCart-main/CODE_OF_CONDUCT.md",
+      "hash": "01cbb1e2ef078b5922367a64722e43bcd5bbeac41aa273e578daaaa012742c8e"
+    },
+    {
+      "file": "QuickCart-main/CONTRIBUTING.md",
+      "hash": "8c63158f48104a744e07c85b07daf50e24a9e7228a28d9fd4dbedb349fe3e090"
+    },
+    {
+      "file": "QuickCart-main/LICENSE.md",
+      "hash": "e2d9615a31bd265d1118e4d490084c50da1f6c86178425c2c72c0d80fe9fd9b0"
+    },
+    {
+      "file": "QuickCart-main/README.md",
+      "hash": "1f57da2327953f45999cce70f07f1a90cdae0d3d868717d4065f2232f07483dd"
+    },
+    {
+      "file": "QuickCart-main/app/add-address/page.jsx",
+      "hash": "d33295319d4a08b7ab9fb8da6b330b19af88e8f7b35b64a998672196ea989a77"
+    },
+    {
+      "file": "QuickCart-main/app/all-products/page.jsx",
+      "hash": "839eb386550aac097436c637076ba9e3c969d2c2f1de1c9a79a9866f383cbad7"
+    },
+    {
+      "file": "QuickCart-main/app/cart/page.jsx",
+      "hash": "9376ac36062fb0447786df998a038fbaeaea3d3f9428a6f2303bc2a8e2369b7f"
+    },
+    {
+      "file": "QuickCart-main/app/favicon.ico",
+      "hash": "8016f4732e77f64540ae4a4e776f13e800b0ec39e09cc8a7ec8911dee385e373"
+    },
+    {
+      "file": "QuickCart-main/app/globals.css",
+      "hash": "8b382eedca9c7127dc5a252566072913a7f2c376106187b17d3a9c3c3bdecede"
+    },
+    {
+      "file": "QuickCart-main/app/layout.js",
+      "hash": "3f3f7a2fc6ae6f802c603b0af57c14f718d685d768e9e4e66ba98b919083c902"
+    },
+    {
+      "file": "QuickCart-main/app/my-orders/page.jsx",
+      "hash": "99c3fb613a6c423f9d2e3a1948bdba140cb80a5639df63ff19505e4a0a072dc9"
+    },
+    {
+      "file": "QuickCart-main/app/order-placed/page.jsx",
+      "hash": "be66f5d15553cf0192e4bd274d10e14f3e2e5d9175f5018dd86bba5ec3ed10c0"
+    },
+    {
+      "file": "QuickCart-main/app/page.jsx",
+      "hash": "6393a2f9555a8322908976af820e429d70c4e777c3171230f3b4d11007ff3047"
+    },
+    {
+      "file": "QuickCart-main/app/product/[id]/page.jsx",
+      "hash": "203317f5a55a81aac54bed0edf5d373b8a5b1b3d041f980004d574c8c03d3fc0"
+    },
+    {
+      "file": "QuickCart-main/app/seller/layout.jsx",
+      "hash": "2095b4d9ce7683f08529493a4ec6290ba7424bd1fd986d00c603609d1aaa6f13"
+    },
+    {
+      "file": "QuickCart-main/app/seller/orders/page.jsx",
+      "hash": "0e9da3bb36ea6bd4474328bae1d17706756c28022cc0ba7739d53b5c987b5263"
+    },
+    {
+      "file": "QuickCart-main/app/seller/page.jsx",
+      "hash": "9a570b82106bcd4c9bcfdb5b65973ebe059a5170ddf3d72d97126c048bcda32d"
+    },
+    {
+      "file": "QuickCart-main/app/seller/product-list/page.jsx",
+      "hash": "0ff2b76052da7c61a429ac710aa25d6c40d29afb5bea6f9651ecf06dfa840ca7"
+    },
+    {
+      "file": "QuickCart-main/assets/add_icon.png",
+      "hash": "a8d431fde564d1c8715e20e8c8c33e646db8115eacf94206d6a6d28c29775c1f"
+    },
+    {
+      "file": "QuickCart-main/assets/add_icon.svg",
+      "hash": "a2c0ee073be0f9e68851594378f55aff4a67c613fd7d79ce541a3b2a725e4f33"
+    },
+    {
+      "file": "QuickCart-main/assets/apple_earphone_image.png",
+      "hash": "61cf3ba678e53e6c20c29538cbac0de3683618a942c83dc998014c26129692c6"
+    },
+    {
+      "file": "QuickCart-main/assets/arrow_icon.svg",
+      "hash": "3a3066e70f8b59309f3773158a18ed2f3482c9328843f3ff0a2f2070d3acc27a"
+    },
+    {
+      "file": "QuickCart-main/assets/arrow_icon_white.svg",
+      "hash": "3a7bea62be8ca9c1e507aac325e72216d4e7782eea0c085c2a821a672c290622"
+    },
+    {
+      "file": "QuickCart-main/assets/arrow_right_icon_colored.svg",
+      "hash": "c2e359d5232dc5f573a0f84d0bb52432b236b0c5263937e71826593c98f2035c"
+    },
+    {
+      "file": "QuickCart-main/assets/assets.js",
+      "hash": "486910c42b211d204b7ee9f9cab4b820d8a58d8d5845f20c1315d5a249c18005"
+    },
+    {
+      "file": "QuickCart-main/assets/asus_laptop_image.png",
+      "hash": "f85603b3def752fb110c7692cd47c2b8653d51b686dee0d136d90bda36905839"
+    },
+    {
+      "file": "QuickCart-main/assets/bose_headphone_image.png",
+      "hash": "0b67cc016da571a236b7c456e2c7c2d9fcde3442a60e65eae87aa1900a0ac4be"
+    },
+    {
+      "file": "QuickCart-main/assets/box_icon.svg",
+      "hash": "664711070ed1e420c268c406eccf10215f9f9ca191d0ecc891c6ac4e5dd4d1a2"
+    },
+    {
+      "file": "QuickCart-main/assets/boy_with_laptop_image.png",
+      "hash": "ed54fdf2368e0228499a7224f2b6a14a51d0b0766d5850fa8ed4fbb9b0b85898"
+    },
+    {
+      "file": "QuickCart-main/assets/cannon_camera_image.png",
+      "hash": "99b49603e0833fedf3d0132bc7ef76783f390e3abf650d485231d2d389ae6da7"
+    },
+    {
+      "file": "QuickCart-main/assets/cart_icon.svg",
+      "hash": "7d524d0959107d814f1bc0184de7344e6cd318ef83c521579173bbb5a802da0c"
+    },
+    {
+      "file": "QuickCart-main/assets/checkmark.png",
+      "hash": "5091436273d2b0a986866c00c00c7f31d6aef904fab89561ffa579295112452d"
+    },
+    {
+      "file": "QuickCart-main/assets/decrease_arrow.svg",
+      "hash": "2ecdab8236914d08f5d0a989a25f8750d411345f297979555b3cdb8d63e383dc"
+    },
+    {
+      "file": "QuickCart-main/assets/facebook_icon.svg",
+      "hash": "0284034d8a29f51bfa066afc71f2be03756272cddae0414f6b1cbd8ad487c727"
+    },
+    {
+      "file": "QuickCart-main/assets/girl_with_earphone_image.png",
+      "hash": "1234924a32cc85c69609b9fc1dbebb61835d9d400468201062bf587c3a8c8a76"
+    },
+    {
+      "file": "QuickCart-main/assets/girl_with_headphone_image.png",
+      "hash": "ec3d94117055fcbe90126eed9bc340e2c5d987137bd39911ac575ba322c8ebc5"
+    },
+    {
+      "file": "QuickCart-main/assets/header_headphone_image.png",
+      "hash": "638a4de599eacd399e3def2f3cefba503bcb4f0c64de15d644ff47574fcdb924"
+    },
+    {
+      "file": "QuickCart-main/assets/header_macbook_image.png",
+      "hash": "a8c84d69b4be18f25e550dff323c7fc28354b88ac237a227f3cb0e0c8c89e9cf"
+    },
+    {
+      "file": "QuickCart-main/assets/header_playstation_image.png",
+      "hash": "7ec38504589e53e607029e36c80cc4aa4123db3397cba6d0a8705bb60922cadc"
+    },
+    {
+      "file": "QuickCart-main/assets/heart_icon.svg",
+      "hash": "54a2b20b251b36df9bdaebe8e2f65abfa412da8df04ab8ac036f27b75ad20569"
+    },
+    {
+      "file": "QuickCart-main/assets/increase_arrow.svg",
+      "hash": "715e50bb0f7b7f81b9cacd42965525565f7f5daf0194ac42a87aac7b855001f6"
+    },
+    {
+      "file": "QuickCart-main/assets/instagram_icon.svg",
+      "hash": "932a5b18c0e9ebaecb0b978b1916040ad9077f79d37ff61948ba57eea4d0b571"
+    },
+    {
+      "file": "QuickCart-main/assets/jbl_soundbox_image.png",
+      "hash": "e594f0df2be85367e33da46ae00cb7f24fed2d9467fce2f6e708fd90979ee407"
+    },
+    {
+      "file": "QuickCart-main/assets/logo.svg",
+      "hash": "8bf0ccf024a9a44158e987d65c3fddd857925c898ebd46a6ca0f644cde7ce0df"
+    },
+    {
+      "file": "QuickCart-main/assets/macbook_image.png",
+      "hash": "83d7879c6584a4a4e6fb49d9549bef19fe7c5d8db468c176571c9c19ccc866f1"
+    },
+    {
+      "file": "QuickCart-main/assets/md_controller_image.png",
+      "hash": "5817ea25d5c02110f59e9426a6b5eb4cd3431e082911ed3dda14891c57d53b7a"
+    },
+    {
+      "file": "QuickCart-main/assets/menu_icon.svg",
+      "hash": "aed25807c2dc787bfa0001ecf35fae5a70153be3149294847f75bf6154c49be1"
+    },
+    {
+      "file": "QuickCart-main/assets/my_location_image.svg",
+      "hash": "b7f9b0314a9c919dd7977c2b7cec7f8d14334bb1e8221f4956977a1d122b308f"
+    },
+    {
+      "file": "QuickCart-main/assets/order_icon.png",
+      "hash": "7856887e54525215782938fdd02cd477504a441fae51d9fbf65e93e7a3372591"
+    },
+    {
+      "file": "QuickCart-main/assets/order_icon.svg",
+      "hash": "b681df6e7b4b329b80f9ae64d48380c455c6cd1ba35dc0a2b1b80d1a7daaec1b"
+    },
+    {
+      "file": "QuickCart-main/assets/parcel_icon.svg",
+      "hash": "3bfb750b7d25b5ca3160b8daa1a6988e27b075387a1841a969b9e4265b65ecac"
+    },
+    {
+      "file": "QuickCart-main/assets/playstation_image.png",
+      "hash": "249617cac2d60f97faef7e075ef811cedd0d16e2ebdf4e41545c094c628c118c"
+    },
+    {
+      "file": "QuickCart-main/assets/productData.js",
+      "hash": "60025acfd8fee36b1c5c5c561d618a2908767f963c8fb74748eec85a38f64408"
+    },
+    {
+      "file": "QuickCart-main/assets/product_details_page_apple_earphone_image1.png",
+      "hash": "a71a2e50abd97c88c92300503c8c39566415a3cca4f89860c0b7acc9233b8f69"
+    },
+    {
+      "file": "QuickCart-main/assets/product_details_page_apple_earphone_image2.png",
+      "hash": "4aa02fe868761612b8259a6444a8b5f2080a359f12fcf22fe17a0d31b987a397"
+    },
+    {
+      "file": "QuickCart-main/assets/product_details_page_apple_earphone_image3.png",
+      "hash": "96db0cdeb3e5fad084119f614a36068b7df832b48398cba3c647bcc7fbc72457"
+    },
+    {
+      "file": "QuickCart-main/assets/product_details_page_apple_earphone_image4.png",
+      "hash": "77d5bb6fc0113aa38d70826f925794621c5fdd6c1391766476c757bac9b780e2"
+    },
+    {
+      "file": "QuickCart-main/assets/product_details_page_apple_earphone_image5.png",
+      "hash": "c892abcab4bbc88c01a3a49c4d5641d36372fb7488e2befa1ab6b54a86e51825"
+    },
+    {
+      "file": "QuickCart-main/assets/product_list_icon.svg",
+      "hash": "2e7b186f6a93f3999da58e0275bf2f77f01087f60c7a2b5db33542a58387ae67"
+    },
+    {
+      "file": "QuickCart-main/assets/projector_image.png",
+      "hash": "92becb6b6b473daedc47cf4de76cd10fa6d6e189713d28a13754ccaac6afa087"
+    },
+    {
+      "file": "QuickCart-main/assets/redirect_icon.svg",
+      "hash": "5963b683c80f7da3e09e0adfc156cb139141da3f0679b8ec25d0bd100f53576f"
+    },
+    {
+      "file": "QuickCart-main/assets/samsung_s23phone_image.png",
+      "hash": "4521fe8b02df49f96ebc1fdfedeb6e7fa6c575641d448f4de387d087c2e20352"
+    },
+    {
+      "file": "QuickCart-main/assets/search_icon.svg",
+      "hash": "c78e0d878d6de81ea113c4b90aa70c776a3ca48c93d694849de9dd540c370ebd"
+    },
+    {
+      "file": "QuickCart-main/assets/sm_controller_image.png",
+      "hash": "88ada6309cc5d4ced0d8bff95dd2070f4f0a88897d794f1d5aecd3378628ea3a"
+    },
+    {
+      "file": "QuickCart-main/assets/sony_airbuds_image.png",
+      "hash": "7ae27a1225e8433c13b7f9a2b8e21c1b1065ce0f06822ecdd89a60d97956cb18"
+    },
+    {
+      "file": "QuickCart-main/assets/star_dull_icon.svg",
+      "hash": "5de440d5c74e052f3d1daa8ba3adf04dface5cfe74fa39e7ef80f995f8afd2aa"
+    },
+    {
+      "file": "QuickCart-main/assets/star_icon.svg",
+      "hash": "4f9ffd384b795b6e239d6c0acf0e51f9b122f8198222a889a90d886b3acd9f39"
+    },
+    {
+      "file": "QuickCart-main/assets/twitter_icon.svg",
+      "hash": "a85b49ffeab0cc55294d63f77bbc8b0e2c4803e56431ef8c939b78a301160135"
+    },
+    {
+      "file": "QuickCart-main/assets/upload_area.png",
+      "hash": "a64238c362741719ce51c333b3fd750e2fb7f1bd0d61e53e537cde7068e91f34"
+    },
+    {
+      "file": "QuickCart-main/assets/user_icon.svg",
+      "hash": "a7113a3c6978943a79362aa72757edba2955cdae74fe725fbe81c55c575bc500"
+    },
+    {
+      "file": "QuickCart-main/assets/venu_watch_image.png",
+      "hash": "5ec426774281b18dc0de52d9f1847f3eb999b912667dacded09a7ad5b53096e7"
+    },
+    {
+      "file": "QuickCart-main/components/Banner.jsx",
+      "hash": "9afae5ffda031cb57f566f7d36d5286d22d4e98ea4fb91a582b248372d8ed3e3"
+    },
+    {
+      "file": "QuickCart-main/components/FeaturedProduct.jsx",
+      "hash": "a4829b5cbd8a51d6fb5c7f64b7c2c92003f9450484cda776d3d29f10630de273"
+    },
+    {
+      "file": "QuickCart-main/components/Footer.jsx",
+      "hash": "89ab753dd42ea6ffbfdc85ddc83aee424ff29c2e4421e52d84b35c16c7aa8f93"
+    },
+    {
+      "file": "QuickCart-main/components/HeaderSlider.jsx",
+      "hash": "35b6f976922b70c444c81fc65e0582ed611428d4bd7f11ca43eb466750ac73e6"
+    },
+    {
+      "file": "QuickCart-main/components/HomeProducts.jsx",
+      "hash": "e698f83d8d463bc440c5e1320ed76d226e8ba07ad9ce387211353b492df0fb64"
+    },
+    {
+      "file": "QuickCart-main/components/Loading.jsx",
+      "hash": "4bb3d0e9f6002b236b09aea2ae6fbb1046cb119a379b16dba3127e28d9e54d64"
+    },
+    {
+      "file": "QuickCart-main/components/Navbar.jsx",
+      "hash": "7204d79f74003d6ec8002682e3816203f099cd029a187954c78b3c48b8c22463"
+    },
+    {
+      "file": "QuickCart-main/components/NewsLetter.jsx",
+      "hash": "28a72988fe967a55d3bfa36ba2124283517e906cd87a8d627a23e76f2d558461"
+    },
+    {
+      "file": "QuickCart-main/components/OrderSummary.jsx",
+      "hash": "b1238b455c4cba5854aa91d76801724e7def961807933c32979addb5bf78c7b0"
+    },
+    {
+      "file": "QuickCart-main/components/ProductCard.jsx",
+      "hash": "4b827b8185278f58447c33925c5fbbdbbb59d92d80d29a19858f860b253fd505"
+    },
+    {
+      "file": "QuickCart-main/components/seller/Footer.jsx",
+      "hash": "670d9748577b212f39169fb5a816c077c6ce2cb175b17d9975c6df16a4670e62"
+    },
+    {
+      "file": "QuickCart-main/components/seller/Navbar.jsx",
+      "hash": "d073a1bbe4fb64e60e9fcce10095090f0b1cbc5bdabbb436e7373c6b3205a8a4"
+    },
+    {
+      "file": "QuickCart-main/components/seller/Sidebar.jsx",
+      "hash": "f1a7baae740aec229ca46101a0930a18803f2272e88d87442e213fc32d47f73d"
+    },
+    {
+      "file": "QuickCart-main/context/AppContext.jsx",
+      "hash": "fe79c0fe5d4a6d5a87bbd7bd48e4adbb1d98ad952c15a0b8c3916050cf8015fb"
+    },
+    {
+      "file": "QuickCart-main/eslint.config.mjs",
+      "hash": "07d48fd85eb9cecbe0846db4da0b4d882f877b7197a8022935ac35658a76fb2b"
+    },
+    {
+      "file": "QuickCart-main/jsconfig.json",
+      "hash": "9c9b5e733ed51575e8d9910dc65bd9e7b994b42b3c93237b7ae4489ebfecacfc"
+    },
+    {
+      "file": "QuickCart-main/lib/authSeller.js",
+      "hash": "8d1b1e7b0f58e2b1baf16a0b35564a55726d4ae753f4dc78e9c53b628c96552d"
+    },
+    {
+      "file": "QuickCart-main/next.config.mjs",
+      "hash": "0f45aa803902ce9a1c89f240aa943dbf862761bf4d1355f58070267459bd5fcc"
+    },
+    {
+      "file": "QuickCart-main/package-lock.json",
+      "hash": "a3d0823e3814d33d85283af2709da4fd2052674d5d99370e114e8f8fb2c4aef4"
+    },
+    {
+      "file": "QuickCart-main/package.json",
+      "hash": "4896e98fd3de40af9d2a8240c1975121279a039a539163123f81a1c6ad9da1ce"
+    },
+    {
+      "file": "QuickCart-main/postcss.config.mjs",
+      "hash": "ac31e2a95ef64fe27ceb4124e101675273107aae2e33bc490b01d919e7f03646"
+    },
+    {
+      "file": "QuickCart-main/public/file.svg",
+      "hash": "2b67812c325c199a02536cdbeea0c593a72f707d323b72ee3e08dbab06753bd4"
+    },
+    {
+      "file": "QuickCart-main/public/globe.svg",
+      "hash": "b614b9bf183925957661ac851498fe1d8029fd43a62fbfed86f9e2624a57e7cf"
+    },
+    {
+      "file": "QuickCart-main/public/next.svg",
+      "hash": "55995dfad6ecb4945a1e856ddca03c5e16aa5bf13fd21b4df6a74ae79357bcfc"
+    },
+    {
+      "file": "QuickCart-main/public/vercel.svg",
+      "hash": "f081337b2fee635b455b63275406a3e7f39d6a014e25ad90dab5a67e62a12ac4"
+    },
+    {
+      "file": "QuickCart-main/public/window.svg",
+      "hash": "644768c4aaeb4767bce293344eeb0c125fb804a94d801440424072202d85e3a1"
+    },
+    {
+      "file": "QuickCart-main/tailwind.config.mjs",
+      "hash": "4b8fed94e7f4f635bf369d2995f73aefb58659407ba90ff7ebf61a007829211a"
+    }
+  ],
+  "fileCount": 100,
+  "bundleHash": "9b308ebc9685e33afa535e9e73f1ecbf6dd4566d6d89849a246e840dd8779996",
+  "licenseSnippet": "",
+  "shots": {
+    "desktop": "/media/previews/preview-greatstackdev-quickcart-1440.png",
+    "mobile": "/media/previews/preview-greatstackdev-quickcart-390.png"
+  }
+}

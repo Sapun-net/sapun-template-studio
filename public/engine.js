@@ -315,16 +315,16 @@ export function createEngine(ui) {
   function discoveredCards(items) {
     if (!items.length) return '<p class="muted small" style="margin:0">Пока ничего не найдено.</p>';
     return `<div class="pro-grid" style="padding:18px">${items.map((d) => `<article class="pro-card">
-      <a class="pro-shot" href="/media/discovered/${esc(d.id)}/index.html" target="_blank" rel="noopener">
+      <a class="pro-shot" href="${esc(d.kind === 'app' ? (d.previewUrl || '#') : `${S.isolated || ''}/${d.id}/index.html`)}" target="_blank" rel="noopener">
         ${d.shots?.desktop ? `<img src="${esc(d.shots.desktop)}" alt="${esc(d.title)}" loading="lazy">` : '<div class="pro-shot-empty">нет снимка</div>'}
       </a>
       <div class="pro-body">
-        <div class="pro-top"><span class="pro-cat">${esc(d.source?.label)}</span><span class="pro-badge">${esc(d.source?.license)}</span></div>
+        <div class="pro-top"><span class="pro-cat">${esc(d.source?.label)}${d.kind === 'app' ? ` · ${esc(d.framework || 'сборка')}` : ''}</span><span class="pro-badge">${esc(d.source?.license)}</span></div>
         <h4 class="pro-title">${esc(d.title)}</h4>
         <p class="pro-notes">${esc(d.reason || d.meta || '')}</p>
         <a class="pro-src" href="${esc(d.source?.url || '#')}" target="_blank" rel="noopener">исходный шаблон ↗</a>
         <div class="pro-actions">
-          <button class="btn btn-ghost btn-sm" data-disc-open="${esc(d.id)}">Открыть</button>
+          <button class="btn btn-ghost btn-sm" data-disc-open="${esc(d.id)}" data-app="${d.kind === 'app' ? '1' : ''}" data-url="${esc(d.previewUrl || '')}">Открыть</button>
           <a class="btn btn-ghost btn-sm" href="${esc(d.shots?.mobile || d.shots?.desktop || '#')}" target="_blank" rel="noopener">Mobile</a>
         </div>
       </div>
@@ -335,12 +335,16 @@ export function createEngine(ui) {
     const mount = document.querySelector('#disc-found');
     if (!mount) return;
     try {
+      if (!S.isolated) { try { S.isolated = (await api('/api/engine/research/status')).isolatedOrigin; } catch { /* без изоляции ссылки не строим */ } }
       const { items } = await api('/api/engine/discovered');
       mount.innerHTML = `<div class="row-between" style="padding:14px 18px 0">
           <div class="kicker muted">Найдено в источниках · новые шаблоны</div>
           <span class="muted small">${items.length} шт.</span>
         </div>${discoveredCards(items)}`;
-      mount.querySelectorAll('[data-disc-open]').forEach((b) => b.addEventListener('click', () => window.open(`/media/discovered/${encodeURIComponent(b.dataset.discOpen)}/index.html`, '_blank')));
+      mount.querySelectorAll('[data-disc-open]').forEach((b) => b.addEventListener('click', () => {
+        const url = b.dataset.app ? b.dataset.url : `${S.isolated || ''}/${encodeURIComponent(b.dataset.discOpen)}/index.html`;
+        window.open(url, '_blank');
+      }));
     } catch (err) { mount.innerHTML = `<div class="notice notice-danger">${esc(err.message)}</div>`; }
   }
 
