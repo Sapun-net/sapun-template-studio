@@ -284,9 +284,15 @@ export function createEngine(ui) {
   function proCard(v, catTitle) {
     const shot = v.shotDesktop || v.shotMobile;
     return `<article class="pro-card" data-cat="${esc(v.category || '')}" data-id="${esc(v.id)}">
-      <a class="pro-shot" href="/api/engine/professional/${esc(v.id)}/view" target="_blank" rel="noopener" title="Открыть в полном размере">
-        ${shot ? `<img src="${esc(shot)}" alt="${esc(v.title)}" loading="lazy">` : '<div class="pro-shot-empty">снимок ещё не снят</div>'}
-      </a>
+      <div class="pro-shot">
+        <a href="/api/engine/professional/${esc(v.id)}/view" target="_blank" rel="noopener" title="Открыть в полном размере">
+          ${shot ? `<img src="${esc(shot)}" alt="${esc(v.title)}" loading="lazy" data-1440="${esc(v.shotDesktop || '')}" data-390="${esc(v.shotMobile || '')}">` : '<div class="pro-shot-empty">снимок ещё не снят</div>'}
+        </a>
+        <div class="pro-shot-tabs">
+          <button type="button" data-shot="1440" class="is-active">1440</button>
+          <button type="button" data-shot="390"${v.shotMobile ? '' : ' disabled'}>390</button>
+        </div>
+      </div>
       <div class="pro-body">
         <div class="pro-top"><span class="pro-cat">${esc(catTitle)}</span>${proStatusBadge(v.decision)}</div>
         <h4 class="pro-title">${esc(v.title)}</h4>
@@ -314,7 +320,7 @@ export function createEngine(ui) {
         <div>
           <div class="kicker muted">Профессиональные композиции · открытый исходный код</div>
           <h3 style="margin:6px 0 0;font-size:20px">Библиотека дизайна</h3>
-          <p class="pro-lede">Реальные решения из открытых источников: показан рабочий код и браузерные снимки. Утверждает только владелец — каждый вариант помечен до решения.</p>
+          <p class="pro-lede">Открытый исходный код, реальные снимки desktop и mobile. Утверждает только владелец.</p>
         </div>
         <button class="btn btn-ghost btn-sm" id="pro-add-toggle">Добавить источник</button>
       </div>
@@ -381,6 +387,14 @@ export function createEngine(ui) {
 
     grid.querySelectorAll('.pro-card').forEach((card) => {
       const id = card.dataset.id;
+      card.querySelectorAll('[data-shot]').forEach((btn) => btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        const img = card.querySelector('.pro-shot img');
+        const src = img?.dataset[btn.dataset.shot];
+        if (!src) return;
+        img.src = src;
+        card.querySelectorAll('[data-shot]').forEach((b) => b.classList.toggle('is-active', b === btn));
+      }));
       card.querySelector('[data-open]').addEventListener('click', () => window.open(`/api/engine/professional/${encodeURIComponent(id)}/view`, '_blank'));
       card.querySelector('[data-cmp]').addEventListener('click', () => {
         const i = S.proCompare.indexOf(id);

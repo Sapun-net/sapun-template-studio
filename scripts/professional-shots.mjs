@@ -17,8 +17,12 @@ for (const id of ids) {
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
     await page.goto(`${BASE}/api/engine/professional/${id}/view`, { waitUntil: 'networkidle' });
-    await page.waitForTimeout(250);
-    await page.screenshot({ path: path.join(OUT, `${id}-${width}.png`), fullPage: true });
+    await page.waitForTimeout(200);
+    // Tight crop: the viewport is resized to the content so the shot has no dead space below.
+    const height = await page.evaluate(() => Math.ceil(document.body.getBoundingClientRect().height));
+    await page.setViewportSize({ width, height: Math.max(240, Math.min(height, 4000)) });
+    await page.waitForTimeout(150);
+    await page.screenshot({ path: path.join(OUT, `${id}-${width}.png`) });
   }
   process.stdout.write(`${id} `);
 }
