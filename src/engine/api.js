@@ -13,12 +13,12 @@ import { listProfessional, renderProfessionalView, renderCompare, decideProfessi
 import { discover, freezeApproved, unfreezeApproved, listApproved, approvedSlots, composeApproved, composedView } from './discover.js';
 import { understandBrief, collectCandidates, rankCandidates, importCandidate, listDiscovered, researchStatus, loadCatalog, approveDiscovered, verifyDiscovered, composeDiscovered, extractSlots } from './research.js';
 import { chromium } from 'playwright-core';
-import { buildPreview, listPreviews, stopPreview } from './build-preview.js';
+import { buildPreview, listPreviews, stopPreview, composeApp } from './build-preview.js';
 import { registerBuiltApp } from './research.js';
 import { loadBrand, loadPattern, renderSection, buildDocument } from './layout/render.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { DATA_DIR } from '../util.js';
+import { DATA_DIR, ROOT as ROOT_DIR } from '../util.js';
 import {
   ensureEngineSchema, getClientSite, saveClientSite, setProjectKind, listBrands, getBrand,
   listLibraryItems, getLibraryItem, createAudit, getAudit, listAudits, getFindings, updateFinding,
@@ -199,9 +199,19 @@ export async function handleEngineApi({ req, res, pathname, searchParams, json, 
   const discSlots = pathname.match(/^\/api\/engine\/discovered\/([^/]+)\/slots$/);
   if (discSlots && req.method === 'GET') {
     const id = decodeURIComponent(discSlots[1]);
-    const file = path.join(DATA_DIR, 'media', 'discovered', id, 'index.html');
-    try { json(res, 200, { id, slots: extractSlots(fs.readFileSync(file, 'utf8')) }); }
-    catch (err) { json(res, 404, { error: err.message }); }
+    try {
+      const record = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'library', 'discovered', `${id}.json`), 'utf8'));
+      if (record.kind === 'app') {
+        const { scanAppSlots } = await import('./app-slots.js');
+        const previewFile = path.join(DATA_DIR, 'media', 'previews', `${id}.json`);
+        const preview = JSON.parse(fs.readFileSync(previewFile, 'utf8'));
+        const slots = scanAppSlots(preview.dir).map(({ id: slotId, file, kind, text }) => ({ id: slotId, file, kind, text }));
+        json(res, 200, { id, kind: 'app', slots });
+        return true;
+      }
+      const file = path.join(DATA_DIR, 'media', 'discovered', id, record.entry || 'index.html');
+      json(res, 200, { id, kind: 'static', slots: extractSlots(fs.readFileSync(file, 'utf8')) });
+    } catch (err) { json(res, 404, { error: err.message }); }
     return true;
   }
 
@@ -210,16 +220,21 @@ export async function handleEngineApi({ req, res, pathname, searchParams, json, 
     const body = await readBody(req);
     const id = decodeURIComponent(discCompose[1]);
     try {
-      const result = composeDiscovered(id, body.content || {});
+      const frozenFile = path.join(DATA_DIR, '..', 'library', 'approved', `discovered-${id}.json`);
+      const frozenRec = fs.existsSync(frozenFile) ? JSON.parse(fs.readFileSync(frozenFile, 'utf8')) : null;
       const origin = `http://127.0.0.1:${process.env.STUDIO_ISOLATED_PORT || (Number(process.env.PORT || 4199) + 2)}`;
+      // Для React/Next собираем копию с заменёнными слотами в песочнице.
+      const result = frozenRec?.kind === 'app'
+        ? await composeApp(id, body.content || {})
+        : composeDiscovered(id, body.content || {});
       const browser = await chromium.launch({ channel: 'chrome', headless: true });
       try {
         const page = await browser.newPage();
         result.verification = {};
         for (const width of [1440, 390]) {
           await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
-          await page.goto(origin + result.url, { waitUntil: 'networkidle', timeout: 30000 });
-          await page.waitForTimeout(700);
+          await page.goto(result.absoluteUrl ? result.absoluteUrl : origin + result.url, { waitUntil: 'networkidle', timeout: 45000 });
+          await page.waitForTimeout(900);
           const issues = await page.evaluate(() => {
             const out = [];
             if (document.documentElement.scrollWidth - window.innerWidth > 1) out.push(`горизонтальное переполнение ${document.documentElement.scrollWidth - window.innerWidth}px`);

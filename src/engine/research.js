@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import * as cheerio from 'cheerio';
+import { scanAppSlots, slotCoverage } from './app-slots.js';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -485,6 +486,7 @@ export function registerBuiltApp(candidate, preview) {
     reason: candidate.reason || '',
     meta: candidate.meta || '',
     importedAt: new Date().toISOString(),
+    dir: preview.dir,
     framework: preview.framework,
     previewUrl: preview.url,
     entry: null,
@@ -501,7 +503,25 @@ export function registerBuiltApp(candidate, preview) {
 export function approveDiscovered(id, { by = 'owner' } = {}) {
   const record = readJson(path.join(DISCOVERED, `${id}.json`), null);
   if (!record) throw new Error('Найденный шаблон не найден');
-  const dir = path.join(DATA, 'discovered', id);
+  const isApp = record.kind === 'app';
+  let dir = isApp ? path.join(DATA, 'previews', id) : path.join(DATA, 'discovered', id);
+  if (!fs.existsSync(dir)) throw new Error('Исходники шаблона не найдены — восстановите предпросмотр');
+  if (isApp) {
+    // Утверждаем снимок исходников, а не рабочую копию предпросмотра:
+    // сборка всегда идёт из замороженного дерева.
+    const srcDir = record.dir || dir;
+    const snap = path.join(APPROVED, `source-${id}`);
+    fs.rmSync(snap, { recursive: true, force: true });
+    fs.mkdirSync(snap, { recursive: true });
+    const copySource = (from, to) => {
+      for (const it of fs.readdirSync(from, { withFileTypes: true })) {
+        if (['node_modules', '.next', 'dist', '.git'].includes(it.name)) continue;
+        fs.cpSync(path.join(from, it.name), path.join(to, it.name), { recursive: true });
+      }
+    };
+    copySource(srcDir, snap);
+    dir = snap;
+  }
   const walk = (d, prefix = '') => {
     const out = [];
     for (const it of fs.readdirSync(d, { withFileTypes: true })) {
@@ -512,12 +532,20 @@ export function approveDiscovered(id, { by = 'owner' } = {}) {
     return out;
   };
   const files = walk(dir);
-  const entryRel = record.entry || 'index.html';
+  const entryRel = isApp ? null : (record.entry || 'index.html');
   let slots = [];
-  try { slots = extractSlots(fs.readFileSync(path.join(dir, entryRel), 'utf8')); } catch { /* входной файл мог не сохраниться */ }
+  let coverage = null;
+  if (isApp) {
+    const appDir = dir;
+    slots = scanAppSlots(appDir).map(({ id: slotId, file, kind, text, start, end }) => ({ id: slotId, file, kind, text, start, end }));
+    coverage = slotCoverage(slots);
+  } else {
+    try { slots = extractSlots(fs.readFileSync(path.join(dir, entryRel), 'utf8')); } catch { /* входной файл мог не сохраниться */ }
+  }
   const frozen = {
     id: `discovered-${id}`,
-    kind: 'discovered-template',
+    kind: isApp ? 'app' : 'discovered-template',
+    sourceDir: isApp ? `library/approved/source-${id}` : null,
     title: record.title,
     source: record.source,
     approvedBy: by,
@@ -528,6 +556,9 @@ export function approveDiscovered(id, { by = 'owner' } = {}) {
     shots: record.shots,
     entry: entryRel,
     slots,
+    slotCoverage: coverage,
+    reusable: isApp ? Boolean(coverage?.reusable) : true,
+    previewOnly: isApp ? !coverage?.reusable : false,
     protects: ['HTML', 'CSS', 'шрифты', 'изображения', 'скрипты и прочие ресурсы шаблона'],
   };
   writeJson(path.join(APPROVED, `${frozen.id}.json`), frozen);
@@ -541,7 +572,7 @@ export function approveDiscovered(id, { by = 'owner' } = {}) {
 export function verifyDiscovered(id) {
   const frozen = readJson(path.join(APPROVED, `discovered-${id}.json`), null);
   if (!frozen) throw new Error('Шаблон не утверждён');
-  const dir = path.join(DATA, 'discovered', id);
+  const dir = frozen.kind === 'app' ? path.join(APPROVED, `source-${id}`) : path.join(DATA, 'discovered', id);
   const changed = [];
   for (const f of frozen.files) {
     const file = path.join(dir, f.file);
@@ -554,45 +585,66 @@ export function verifyDiscovered(id) {
 
 /* ---------------- slots and reusable composition ---------------- */
 
+const SHORT_TEXT_TAGS = new Set(['a', 'button', 'span', 'strong', 'em', 'small', 'label']);
+const MEANINGFUL_TAGS = 'h1,h2,h3,h4,h5,h6,p,li,button,a,span,strong,em,small,label,th,td,figcaption,title';
+
+// Один и тот же отбор используется и при извлечении слотов, и при подстановке:
+// иначе индексы расходятся и часть текста остаётся исходной.
+// У элементов с иконками заменяются только собственные текстовые узлы —
+// вложенные иконки и счётчики сохраняются.
+function collectSlotElements($) {
+  const out = [];
+  $(MEANINGFUL_TAGS).each((i, el) => {
+    const node = $(el);
+    if (node.closest('script,style,noscript,svg').length) return;
+    if (node.parents('a,button').length) return;
+    const ownTextNodes = node.contents().filter((_, c) => c.type === 'text');
+    const own = ownTextNodes.toArray().map((c) => c.data).join(' ');
+    const fallback = node.children().length ? own : node.text();
+    const raw = fallback.trim().replace(/\s+/g, ' ');
+    if (!raw) return;
+    const tag = el.tagName.toLowerCase();
+    const isShort = raw.length < 12;
+    if (isShort) {
+      if (!SHORT_TEXT_TAGS.has(tag)) return;
+      if (!/[A-Za-zА-Яа-яЁё]/.test(raw)) return;
+      if (raw.length < 2) return;
+      if (!node.closest('nav,header,footer,button,a,li,label,form,[role="navigation"]').length && tag !== 'button') return;
+    }
+    out.push({ el, node, tag, text: raw, short: isShort, hasChildren: node.children().length > 0, ownTextNodes });
+  });
+  return out;
+}
+
 export function extractSlots(html) {
   const $ = cheerio.load(html);
-  const slots = [];
-  $('h1,h2,h3,h4,p,li,button,a').each((i, el) => {
-    const node = $(el);
-    if (node.children().length) return;            // берём только листовые узлы
-    const text = node.text().trim().replace(/\s+/g, ' ');
-    if (text.length < 12) return;
-    if (node.closest('script,style,noscript').length) return;
-    slots.push({ index: slots.length, tag: el.tagName.toLowerCase(), text: text.slice(0, 180) });
-  });
-  return slots;
+  return collectSlotElements($).map((s, index) => ({ index, tag: s.tag, text: s.text.slice(0, 180), short: s.short, nested: s.hasChildren }));
 }
 
 function applySlots(html, content) {
   const $ = cheerio.load(html);
-  const slots = extractSlots(html);
+  const elements = collectSlotElements($);
   const stretched = [];
   let applied = 0;
-  let i = 0;
-  $('h1,h2,h3,h4,p,li,button,a').each((_, el) => {
-    const node = $(el);
-    if (node.children().length) return;
-    const text = node.text().trim().replace(/\s+/g, ' ');
-    if (text.length < 12 || node.closest('script,style,noscript').length) return;
+  elements.forEach((slot, i) => {
     const value = content?.[i] ?? content?.[String(i)];
-    i += 1;
-    if (typeof value === 'string' && value.trim()) {
-      const length = value.trim().length;
-      // Короткие элементы (ссылки, кнопки) не выдерживают длинную подпись — это признак
-      // того, что композиция не подходит под содержание.
-      if (['a', 'button'].includes(el.tagName.toLowerCase()) && length > text.length * 2.2 + 6) {
-        stretched.push({ index: i, tag: el.tagName.toLowerCase(), was: text.slice(0, 40), now: value.trim().slice(0, 40) });
-      }
-      node.text(value.trim());
-      applied += 1;
+    if (typeof value !== 'string' || !value.trim()) return;
+    const length = value.trim().length;
+    if (['a', 'button'].includes(slot.tag) && length > slot.text.length * 2.2 + 6) {
+      stretched.push({ index: i, tag: slot.tag, was: slot.text.slice(0, 40), now: value.trim().slice(0, 40) });
     }
+    if (slot.hasChildren) {
+      const nodes = slot.ownTextNodes.toArray();
+      if (nodes.length) {
+        $(nodes[0]).replaceWith(value.trim());
+        nodes.slice(1).forEach((n) => $(n).remove());
+      }
+    } else {
+      slot.node.text(value.trim());
+    }
+    applied += 1;
   });
-  return { html: $.html(), slots, applied, stretched };
+  return { html: $.html(), slots: elements.map((s, index) => ({ index, tag: s.tag, text: s.text })), applied, stretched };
 }
 
 export function composeDiscovered(id, content) {

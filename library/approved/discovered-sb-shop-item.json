@@ -1,0 +1,197 @@
+{
+  "id": "discovered-sb-shop-item",
+  "kind": "discovered-template",
+  "sourceDir": null,
+  "title": "shop-item",
+  "source": {
+    "label": "Start Bootstrap",
+    "url": "https://github.com/StartBootstrap/startbootstrap-shop-item",
+    "license": "MIT"
+  },
+  "approvedBy": "test",
+  "approvedAt": "2026-12-08T17:24:47.755Z",
+  "bundleHash": "a563fe3df8abc2c029016252a1a2db12228eba7f14abb7b5ee48a8a484c400ef",
+  "files": [
+    {
+      "file": "assets/favicon.ico",
+      "hash": "8b1060f193768c55bc48dede8ba8da9be6c93f8e6dcae946e36f1a8956b7269b"
+    },
+    {
+      "file": "css/styles.css",
+      "hash": "22623ab71bda5d8a0581b9256e19c4b6747c0ed67b9e081b4da1d4bbb3317d4e"
+    },
+    {
+      "file": "index.html",
+      "hash": "ef9e8ca8fa677199af0de0e374a17ffe529d09513c8ef4c10ee342564d28d297"
+    },
+    {
+      "file": "js/scripts.js",
+      "hash": "282a8ae856b3c65e8186842153b470dd9240b19799f3bc8915b0d32789e7d40e"
+    }
+  ],
+  "fileCount": 4,
+  "shots": {
+    "desktop": "/media/discovered/sb-shop-item-1440.png",
+    "mobile": "/media/discovered/sb-shop-item-390.png"
+  },
+  "entry": "index.html",
+  "slots": [
+    {
+      "index": 0,
+      "tag": "title",
+      "text": "Shop Item - Start Bootstrap Template",
+      "short": false,
+      "nested": false
+    },
+    {
+      "index": 1,
+      "tag": "a",
+      "text": "Start Bootstrap",
+      "short": false,
+      "nested": false
+    },
+    {
+      "index": 2,
+      "tag": "a",
+      "text": "Home",
+      "short": true,
+      "nested": false
+    },
+    {
+      "index": 3,
+      "tag": "a",
+      "text": "About",
+      "short": true,
+      "nested": false
+    },
+    {
+      "index": 4,
+      "tag": "a",
+      "text": "Shop",
+      "short": true,
+      "nested": false
+    },
+    {
+      "index": 5,
+      "tag": "a",
+      "text": "All Products",
+      "short": false,
+      "nested": false
+    },
+    {
+      "index": 6,
+      "tag": "a",
+      "text": "Popular Items",
+      "short": false,
+      "nested": false
+    },
+    {
+      "index": 7,
+      "tag": "a",
+      "text": "New Arrivals",
+      "short": false,
+      "nested": false
+    },
+    {
+      "index": 8,
+      "tag": "button",
+      "text": "Cart",
+      "short": true,
+      "nested": true
+    },
+    {
+      "index": 9,
+      "tag": "h1",
+      "text": "Shop item template",
+      "short": false,
+      "nested": false
+    },
+    {
+      "index": 10,
+      "tag": "p",
+      "text": "Lorem ipsum dolor sit amet consectetur adipisicing elit. Praesentium at dolorem quidem modi. Nam sequi consequatur obcaecati excepturi alias magni, accusamus eius blanditiis delect",
+      "short": false,
+      "nested": false
+    },
+    {
+      "index": 11,
+      "tag": "button",
+      "text": "Add to cart",
+      "short": true,
+      "nested": true
+    },
+    {
+      "index": 12,
+      "tag": "h2",
+      "text": "Related products",
+      "short": false,
+      "nested": false
+    },
+    {
+      "index": 13,
+      "tag": "h5",
+      "text": "Fancy Product",
+      "short": false,
+      "nested": false
+    },
+    {
+      "index": 14,
+      "tag": "a",
+      "text": "View options",
+      "short": false,
+      "nested": false
+    },
+    {
+      "index": 15,
+      "tag": "h5",
+      "text": "Special Item",
+      "short": false,
+      "nested": false
+    },
+    {
+      "index": 16,
+      "tag": "a",
+      "text": "Add to cart",
+      "short": true,
+      "nested": false
+    },
+    {
+      "index": 17,
+      "tag": "a",
+      "text": "Add to cart",
+      "short": true,
+      "nested": false
+    },
+    {
+      "index": 18,
+      "tag": "h5",
+      "text": "Popular Item",
+      "short": false,
+      "nested": false
+    },
+    {
+      "index": 19,
+      "tag": "a",
+      "text": "Add to cart",
+      "short": true,
+      "nested": false
+    },
+    {
+      "index": 20,
+      "tag": "p",
+      "text": "Copyright © Your Website 2023",
+      "short": false,
+      "nested": false
+    }
+  ],
+  "slotCoverage": null,
+  "reusable": true,
+  "previewOnly": false,
+  "protects": [
+    "HTML",
+    "CSS",
+    "шрифты",
+    "изображения",
+    "скрипты и прочие ресурсы шаблона"
+  ]
+}

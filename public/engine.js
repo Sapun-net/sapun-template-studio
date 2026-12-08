@@ -325,10 +325,50 @@ export function createEngine(ui) {
         <a class="pro-src" href="${esc(d.source?.url || '#')}" target="_blank" rel="noopener">исходный шаблон ↗</a>
         <div class="pro-actions">
           <button class="btn btn-ghost btn-sm" data-disc-open="${esc(d.id)}" data-app="${d.kind === 'app' ? '1' : ''}" data-url="${esc(d.previewUrl || '')}">Открыть</button>
+          <button class="btn btn-ghost btn-sm" data-disc-compose="${esc(d.id)}" data-title="${esc(d.title)}">Адаптировать</button>
           <a class="btn btn-ghost btn-sm" href="${esc(d.shots?.mobile || d.shots?.desktop || '#')}" target="_blank" rel="noopener">Mobile</a>
         </div>
       </div>
     </article>`).join('')}</div>`;
+  }
+
+
+  async function openCompose(id, title) {
+    let data;
+    try { data = await api(`/api/engine/discovered/${encodeURIComponent(id)}/slots`); }
+    catch (err) { alert(err.message); return; }
+    const slots = data.slots || [];
+    if (!slots.length) { alert('У этого шаблона не найдено текстовых слотов'); return; }
+    const overlay = document.createElement('div');
+    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(20,20,15,.45);z-index:80;display:flex;align-items:center;justify-content:center;padding:24px';
+    const rows = slots.map((s, i) => `<label style="display:block;margin:0 0 10px">
+      <span class="muted small" style="display:block;margin-bottom:3px">${esc(s.kind || s.tag)} · ${esc(s.file || '')}</span>
+      <input data-slot="${esc(s.id ?? s.index)}" placeholder="${esc(s.text)}" style="width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg)">
+    </label>`).join('');
+    overlay.innerHTML = `<div style="background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:12px;max-width:720px;width:100%;max-height:86vh;display:flex;flex-direction:column">
+      <div style="padding:16px 18px;border-bottom:1px solid var(--line)"><strong>${esc(title || id)}</strong><div class="muted small">${slots.length} слотов · пустое поле оставляет исходный текст</div></div>
+      <div style="padding:16px 18px;overflow:auto">${rows}</div>
+      <div style="padding:12px 18px;border-top:1px solid var(--line);display:flex;gap:8px;align-items:center">
+        <button class="btn btn-sm" id="compose-run">Собрать</button>
+        <button class="btn btn-ghost btn-sm" id="compose-cancel">Отмена</button>
+        <span class="muted small" id="compose-status"></span>
+      </div>
+    </div>`;
+    document.body.appendChild(overlay);
+    overlay.querySelector('#compose-cancel').addEventListener('click', () => overlay.remove());
+    overlay.querySelector('#compose-run').addEventListener('click', async () => {
+      const content = {};
+      overlay.querySelectorAll('[data-slot]').forEach((inp) => { if (inp.value.trim()) content[inp.dataset.slot] = inp.value.trim(); });
+      if (!Object.keys(content).length) { overlay.querySelector('#compose-status').textContent = 'заполните хотя бы одно поле'; return; }
+      const status = overlay.querySelector('#compose-status');
+      status.innerHTML = '<span class="spinner-sm"></span> сборка…';
+      try {
+        const res = await api(`/api/engine/discovered/${encodeURIComponent(id)}/compose`, { method: 'POST', body: { content } });
+        const ok = res.verification ? res.verification.ok : true;
+        const target = res.absoluteUrl || `${S.isolated || ''}${res.url}`;
+        status.innerHTML = `${res.applied} из ${res.slots} · ${ok ? 'проверка пройдена' : 'есть замечания'} · <a href="${esc(target)}" target="_blank" rel="noopener">открыть</a>`;
+      } catch (err) { status.textContent = err.message; }
+    });
   }
 
   async function renderDiscovered() {
@@ -341,6 +381,7 @@ export function createEngine(ui) {
           <div class="kicker muted">Найдено в источниках · новые шаблоны</div>
           <span class="muted small">${items.length} шт.</span>
         </div>${discoveredCards(items)}`;
+      mount.querySelectorAll('[data-disc-compose]').forEach((b) => b.addEventListener('click', () => openCompose(b.dataset.discCompose, b.dataset.title)));
       mount.querySelectorAll('[data-disc-open]').forEach((b) => b.addEventListener('click', () => {
         const url = b.dataset.app ? b.dataset.url : `${S.isolated || ''}/${encodeURIComponent(b.dataset.discOpen)}/index.html`;
         window.open(url, '_blank');

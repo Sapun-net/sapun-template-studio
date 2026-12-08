@@ -287,6 +287,30 @@ async function pinSource(candidate, log) {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || '127.0.0.1'}`);
   const pathname = url.pathname;
+
+  /* Защита управляющего API от сторонних браузерных запросов.
+     Мало убрать CORS: запрос с чужого origin всё равно выполнится на сервере.
+     Поэтому мутации принимаются только same-origin, с JSON-телом и локальным Host. */
+  const mutating = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method);
+  if (pathname.startsWith('/api/')) {
+    const host = String(req.headers.host || '');
+    const localHost = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(host);
+    const origin = req.headers.origin;
+    const site = req.headers['sec-fetch-site'];
+    const sameOrigin = !origin || origin === `http://${host}`;
+    const sameSite = !site || site === 'same-origin' || site === 'none';
+    if (!localHost || !sameOrigin || !sameSite) {
+      json(res, 403, { error: 'Запрос отклонён: управляющий API доступен только из самой студии' });
+      return;
+    }
+    if (mutating) {
+      const type = String(req.headers['content-type'] || '');
+      if (!type.includes('application/json')) {
+        json(res, 415, { error: 'Изменяющие запросы принимаются только с application/json' });
+        return;
+      }
+    }
+  }
   try {
     if (pathname === '/api/health') {
       json(res, 200, { ok: true, app: 'SAPUN Site Studio', version: '0.1.0', time: nowIso(), adapters: ADAPTERS.map((a) => ({ id: a.id, label: a.label })) });
