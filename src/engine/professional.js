@@ -24,8 +24,14 @@ const BRAND_CSS = `
   --bs-link-color:#14140f;
   --bs-link-hover-color:#000;
   --bs-dark-rgb:20,20,15;
+  --bs-accordion-active-bg:#f3f1ec;
+  --bs-accordion-active-color:#14140f;
+  --bs-accordion-btn-color:#14140f;
+  --bs-accordion-btn-focus-box-shadow:none;
+  --bs-accordion-border-color:#e3e0d8;
 }
 body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+.accordion{--bs-accordion-active-bg:#f3f1ec;--bs-accordion-active-color:#14140f;--bs-accordion-btn-active-color:#14140f}
 h1,h2,h3,h4,.display-1,.display-2,.display-3,.display-4,.display-5,.display-6{letter-spacing:-.015em;text-wrap:balance}
 p,li{text-wrap:pretty}
 .lead{font-weight:400}

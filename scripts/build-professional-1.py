@@ -5,8 +5,9 @@ BS = 'https://github.com/twbs/bootstrap/blob/v5.3.3/site/content/docs/5.3/exampl
 LIC = 'MIT'
 
 def ph(label='изображение', cls=''):
-    return (f'<div class="ratio ratio-16x9 bg-body-tertiary border rounded-3 d-flex align-items-center justify-content-center {cls}">'
-            f'<span class="text-secondary small">{label}</span></div>')
+    return (f'<div class="ratio ratio-16x9 border rounded-3 d-flex align-items-center justify-content-center" '
+            f'style="background:repeating-linear-gradient(135deg,#f7f6f2 0 10px,#efece5 10px 20px)">'
+            f'<span class="badge text-bg-light border text-secondary fw-normal">{label}</span></div>')
 
 def save(name, title, variants):
     data = {'category': name, 'title': title, 'variants': variants}

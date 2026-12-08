@@ -382,6 +382,7 @@ export function createEngine(ui) {
       const n = S.proCompare.length;
       bar.hidden = n === 0;
       bar.querySelector('#pro-compare-count').textContent = `Выбрано ${n} из 2`;
+      bar.querySelector('#pro-compare-go').disabled = n !== 2;
       grid.querySelectorAll('.pro-card').forEach((c) => c.classList.toggle('is-compared', S.proCompare.includes(c.dataset.id)));
     };
 
