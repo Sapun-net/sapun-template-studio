@@ -735,7 +735,10 @@ body.viewer-open { overflow: hidden; }
 .pro-add input, .pro-add select { font: inherit; font-family: var(--sans, inherit); text-transform: none; letter-spacing: 0; padding: 7px 9px; border: 1px solid var(--line-strong); border-radius: 6px; background: #fff; }
 .pro-add-note { grid-column: 1 / -1; }
 .pro-add-actions { grid-column: 1 / -1; display: flex; gap: 10px; align-items: center; }
-#pro-filters { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
+#pro-filters { flex-wrap: wrap; gap: 6px; }
+#pro-filters .chip { padding: 5px 9px; font-size: 11.5px; }
+.pro-chip-count { opacity: .45; font-size: 10px; margin-left: 3px; }
+.page-head h1, .page-head .title { text-wrap: balance; }
 #pro-filters .chip { white-space: nowrap; flex: 0 0 auto; }
 #pro-gallery .pro-lede { max-width: 74ch; }
 

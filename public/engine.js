@@ -311,8 +311,8 @@ export function createEngine(ui) {
   function proGallery(pro) {
     const cats = pro.categories || [];
     const total = cats.reduce((n, c) => n + c.variants.length, 0);
-    const chips = [`<button class="chip is-active" data-cat="all">Все · ${total}</button>`]
-      .concat(cats.map((c) => `<button class="chip" data-cat="${esc(c.category)}">${esc(c.title)} · ${c.variants.length}</button>`)).join('');
+    const chips = [`<button class="chip is-active" data-cat="all">Все <span class="pro-chip-count">${total}</span></button>`]
+      .concat(cats.map((c) => `<button class="chip" data-cat="${esc(c.category)}">${esc(c.title)} <span class="pro-chip-count">${c.variants.length}</span></button>`)).join('');
     const cards = cats.map((c) => c.variants.map((v) => proCard({ ...v, category: c.category }, c.title)).join('')).join('');
     const sources = (pro.sources || []).map((s) => `<li><a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.label)}</a> · ${esc(s.license)}${s.category ? ` · ${esc(s.category)}` : ''}</li>`).join('');
     return `<section class="panel" id="pro-gallery">
