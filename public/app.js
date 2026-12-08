@@ -1,3 +1,5 @@
+import { createEngine } from './engine.js';
+
 const S = {
   projects: [],
   project: null,
@@ -229,6 +231,10 @@ function emptyState(title, text, action = '') {
   return `<div class="empty-state"><h3>${esc(title)}</h3><p>${esc(text)}</p>${action}</div>`;
 }
 
+/* Design Engine: Inspector / Library / Composition for existing sites.
+   Измерения и решения живут в src/engine; здесь только отображение. */
+const engine = createEngine({ esc, api, toast, setMain, setShell: (p, v, body) => renderShell(p, v, body), fmtDate });
+
 /* ---------------- Projects ---------------- */
 function renderProjects() {
   const examples = [
@@ -322,7 +328,7 @@ function renderProjects() {
 
 /* ---------------- Project shell ---------------- */
 function renderShell(project, view, body) {
-  const tabs = [
+  const tabs = project.kind === 'existing' ? engine.tabsForExisting() : [
     ['brief', 'Бриф'], ['templates', 'Шаблоны'], ['compare', 'Сравнение'], ['lock', 'Template Lock'],
     ['build', 'Проект'], ['tasks', 'Задачи'], ['memory', 'Память'], ['ai', 'AI-разработчик'],
     ['releases', 'Релизы'], ['review', 'Fidelity Review'],
@@ -330,12 +336,14 @@ function renderShell(project, view, body) {
   setMain(`
     <header class="page-head">
       <div>
-        <div class="kicker">${esc(project.brief?.site_type_label || 'Проект')} · ${esc(project.brief?.business_type_label || '')}</div>
+        <div class="kicker">${project.kind === 'existing' ? 'Design Engine' : `${esc(project.brief?.site_type_label || 'Проект')} · ${esc(project.brief?.business_type_label || '')}`}</div>
         <h1>${esc(project.name)}</h1>
-        <p class="lede">${esc(project.brief?.summary || project.brief_text)}</p>
+        <p class="lede">${esc(project.kind === 'existing' ? (project.site_url || 'Существующий сайт подключён для read-only аудита') : (project.brief?.summary || project.brief_text))}</p>
       </div>
       <div class="head-actions">
-        ${project.selection ? `<span class="badge accent">Выбран и утверждён: ${esc(project.selection.candidate?.name || '')}</span>` : '<span class="badge warn">Шаблон не утверждён</span>'}
+        ${project.kind === 'existing'
+          ? '<span class="badge">Production не изменяется</span>'
+          : (project.selection ? `<span class="badge accent">Выбран и утверждён: ${esc(project.selection.candidate?.name || '')}</span>` : '<span class="badge warn">Шаблон не утверждён</span>')}
         <a class="btn btn-ghost btn-sm" href="/api/projects/${esc(project.id)}/export">Экспорт JSON</a>
       </div>
     </header>
@@ -3120,7 +3128,11 @@ async function route() {
         S.compare = S.compare.filter((id) => project.candidates.some((c) => c.id === id));
       }
       renderNav();
-      if (S.view === 'brief') renderBrief(project);
+      if (project.kind === 'existing' && (S.view === 'inspector' || S.view === 'library' || S.view === 'composition')) {
+        const handled = await engine.render(S.view, project);
+        if (!handled) renderTemplates(project);
+      }
+      else if (S.view === 'brief') renderBrief(project);
       else if (S.view === 'compare') renderCompare(project);
       else if (S.view === 'lock') renderLock(project);
       else if (S.view === 'build') renderBuild(project);

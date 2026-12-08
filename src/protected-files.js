@@ -11,8 +11,22 @@ import { id, nowIso } from './util.js';
 
 const execFileP = promisify(execFile);
 
-export const PROTECTED_PATTERNS = [/(^|\/)TEMPLATE-LOCK\.md$/i, /(^|\/)docs\/template-reference\//i];
-export const PROTECTED_DESCRIPTION = ['docs/template-reference/TEMPLATE-LOCK.md', 'docs/template-reference/** (эталоны и скриншоты шаблона)'];
+export const PROTECTED_PATTERNS = [
+  /(^|\/)TEMPLATE-LOCK\.md$/i,
+  /(^|\/)docs\/template-reference\//i,
+  // Design Library: approved brand rules, manifests, hashes and baselines are owner-controlled
+  /(^|\/)library\/[^/]+\/brand\.json$/i,
+  /(^|\/)library\/[^/]+\/(sections|components|pages)\/[^/]+\/(section|component|page)\.json$/i,
+  /(^|\/)library\/[^/]+\/library\.lock\.json$/i,
+  /(^|\/)library\/[^/]+\/baselines\//i,
+];
+export const PROTECTED_DESCRIPTION = [
+  'docs/template-reference/TEMPLATE-LOCK.md',
+  'docs/template-reference/** (эталоны и скриншоты шаблона)',
+  'library/<brand>/brand.json (токены, пороги и замысел бренда)',
+  'library/<brand>/{sections,components,pages}/**/(section|component|page).json (манифесты утверждённых компонентов)',
+  'library/<brand>/library.lock.json и library/<brand>/baselines/** (хеши и эталонные снимки)',
+];
 export const PROTECTED_ERROR = /Защищённый TEMPLATE-LOCK\.md изменён агентом/;
 
 export const isProtectedPath = (file) => PROTECTED_PATTERNS.some((pattern) => pattern.test(String(file || '').replace(/\\/g, '/')));

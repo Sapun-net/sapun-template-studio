@@ -1,0 +1,394 @@
+/**
+ * SAPUN Design Engine — UI модуль студии.
+ * Не содержит измерений и решений: только отображение данных API.
+ */
+
+const WIDTHS = [320, 390, 768, 1024, 1440, 1920];
+
+export function createEngine(ui) {
+  const { esc, api, toast, setMain, setShell, fmtDate } = ui;
+  const S = {
+    audit: null,
+    filter: 'all',
+    siteOpen: false,
+    comp: null,
+    lib: null,
+  };
+
+  const badge = (text, tone = '') => `<span class="badge${tone ? ` ${tone}` : ''}">${esc(text)}</span>`;
+  const classTone = (c) => (c === 'defect' ? 'danger' : c === 'deviation' ? 'warn' : 'muted');
+  const classLabel = { defect: 'Дефект', deviation: 'Отклонение', recommendation: 'Рекомендация' };
+
+  /* ---------------- jobs ---------------- */
+
+  async function pollJob(jobId, mount, onDone) {
+    let alive = true;
+    const tick = async () => {
+      if (!alive) return;
+      try {
+        const { job } = await api(`/api/engine/jobs/${jobId}`);
+        if (job.status === 'running') {
+          mount.innerHTML = `<div class="job-line"><span class="spinner-sm"></span> ${esc(job.kind)}: ${job.progress?.done || 0} / ${job.progress?.total || '…'}</div>`;
+          setTimeout(tick, 1500);
+          return;
+        }
+        alive = false;
+        if (job.status === 'error') {
+          mount.innerHTML = `<div class="notice notice-danger">${esc(job.error)}</div>`;
+          toast(job.error, true);
+          return;
+        }
+        mount.innerHTML = '';
+        onDone(job.result);
+      } catch (err) {
+        mount.innerHTML = `<div class="notice notice-danger">${esc(err.message)}</div>`;
+      }
+    };
+    tick();
+    return () => { alive = false; };
+  }
+
+  /* ---------------- inspector ---------------- */
+
+  async function renderInspector(project) {
+    let payload;
+    try { payload = await api(`/api/projects/${project.id}/inspector`); }
+    catch (err) { setMain(`<div class="empty-state"><h3>Инспектор недоступен</h3><p>${esc(err.message)}</p></div>`); return; }
+    const site = payload.site;
+    const audits = payload.audits || [];
+
+    const siteBlock = site && !S.siteOpen
+      ? `<section class="panel panel-pad">
+          <div class="row-between">
+            <div>
+              <div class="kicker muted">Подключённый сайт</div>
+              <h3 style="margin:4px 0 6px">${esc(site.baseUrl)}</h3>
+              <p class="muted" style="margin:0">${site.routes.length} маршрутов · локали ${esc(site.locales.join(', '))}${site.repoPath ? ` · <span class="mono">${esc(site.repoPath)}</span>` : ''}</p>
+            </div>
+            <button class="btn btn-ghost btn-sm" id="site-edit">Изменить</button>
+          </div>
+        </section>`
+      : `<section class="panel panel-pad">
+          <div class="kicker muted">Подключить существующий сайт</div>
+          <p class="muted" style="margin:6px 0 14px">Аудит только читает страницы. Production не изменяется.</p>
+          <form id="site-form" class="stack">
+            <label>Адрес сайта<input class="input" name="baseUrl" placeholder="https://sapun.net" value="${esc(site?.baseUrl || project.site_url || '')}" required></label>
+            <label>Локальный репозиторий (необязательно)<input class="input" name="repoPath" placeholder="/Users/oleg/Developer/sapun" value="${esc(site?.repoPath || '')}"></label>
+            <label>Маршруты (по одному в строке)<textarea class="input" name="routes" rows="5">${esc((site?.routes?.length ? site.routes : ['/', '/services', '/ru', '/ru/services']).join('\n'))}</textarea></label>
+            <label>Локали (через запятую)<input class="input" name="locales" value="${esc((site?.locales?.length ? site.locales : ['en', 'ru']).join(', '))}"></label>
+            <div class="row-gap"><button class="btn btn-accent" type="submit">Подключить</button>${site ? '<button class="btn btn-ghost" type="button" id="site-cancel">Отмена</button>' : ''}</div>
+          </form>
+        </section>`;
+
+    setShell(project, 'inspector', `
+      <div class="kicker muted" style="margin-bottom:6px">Инспектор оценивает объективные дефекты, отклонения от утверждённого дизайна и рекомендации — с элементом, замером и визуальным доказательством.</div>
+      ${siteBlock}
+      ${site ? `<section class="panel panel-pad" style="margin-top:16px">
+        <div class="kicker muted">Прогон</div>
+        <div class="grid-2" style="margin-top:10px">
+          <label>Маршруты<textarea class="input" id="run-routes" rows="3">${esc(site.routes.join('\n'))}</textarea></label>
+          <div>
+            <label>Ширины</label>
+            <div class="chip-row" id="run-widths" style="margin-bottom:12px">${WIDTHS.map((w) => `<label class="chip"><input type="checkbox" value="${w}" ${[1440, 390].includes(w) ? 'checked' : ''}> ${w}</label>`).join('')}</div>
+            <label>Локаль<select class="input" id="run-locale">${(site.locales.length ? site.locales : ['en']).map((l) => `<option>${esc(l)}</option>`).join('')}</select></label>
+          </div>
+        </div>
+        <div class="row-gap" style="margin-top:14px">
+          <button class="btn btn-accent" id="run-audit">Запустить аудит</button>
+          <button class="btn btn-ghost" id="run-baseline">Снять baseline production_start</button>
+        </div>
+        <div id="run-progress" style="margin-top:12px"></div>
+      </section>` : ''}
+      <div id="audit-view" style="margin-top:18px"></div>
+      <div id="audit-list" style="margin-top:22px"></div>
+    `);
+
+    const siteForm = document.querySelector('#site-form');
+    siteForm?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(siteForm);
+      try {
+        await api(`/api/projects/${project.id}/site`, {
+          method: 'POST',
+          body: {
+            baseUrl: fd.get('baseUrl'),
+            repoPath: fd.get('repoPath'),
+            routes: String(fd.get('routes') || '').split('\n').map((s) => s.trim()).filter(Boolean),
+            locales: String(fd.get('locales') || '').split(',').map((s) => s.trim()).filter(Boolean),
+          },
+        });
+        toast('Сайт подключён');
+        S.siteOpen = false;
+        renderInspector(project);
+      } catch (err) { toast(err.message, true); }
+    });
+    document.querySelector('#site-edit')?.addEventListener('click', () => { S.siteOpen = true; renderInspector(project); });
+    document.querySelector('#site-cancel')?.addEventListener('click', () => { S.siteOpen = false; renderInspector(project); });
+
+    document.querySelector('#run-audit')?.addEventListener('click', async () => {
+      const routes = String(document.querySelector('#run-routes').value || '').split('\n').map((s) => s.trim()).filter(Boolean);
+      const widths = [...document.querySelectorAll('#run-widths input:checked')].map((i) => Number(i.value));
+      const locale = document.querySelector('#run-locale').value;
+      if (!routes.length || !widths.length) { toast('Нужны маршруты и ширины', true); return; }
+      const mount = document.querySelector('#run-progress');
+      mount.innerHTML = '<div class="job-line"><span class="spinner-sm"></span> подготовка…</div>';
+      try {
+        const { jobId, auditId } = await api(`/api/projects/${project.id}/inspector/run`, { method: 'POST', body: { routes, widths, locales: [locale], brand: 'sapun' } });
+        pollJob(jobId, mount, () => { toast('Аудит готов'); loadAudit(project, auditId); });
+      } catch (err) { mount.innerHTML = `<div class="notice notice-danger">${esc(err.message)}</div>`; }
+    });
+
+    document.querySelector('#run-baseline')?.addEventListener('click', async () => {
+      const mount = document.querySelector('#run-progress');
+      mount.innerHTML = '<div class="job-line"><span class="spinner-sm"></span> снимаю baseline…</div>';
+      try {
+        const routes = String(document.querySelector('#run-routes').value || '').split('\n').map((s) => s.trim()).filter(Boolean);
+        const { jobId } = await api(`/api/projects/${project.id}/baseline`, { method: 'POST', body: { kind: 'production_start', routes, widths: [1440, 390], locales: [document.querySelector('#run-locale').value] } });
+        pollJob(jobId, mount, (r) => toast(`Baseline: ${r.saved} снимков`));
+      } catch (err) { mount.innerHTML = `<div class="notice notice-danger">${esc(err.message)}</div>`; }
+    });
+
+    if (audits.length) {
+      document.querySelector('#audit-list').innerHTML = `<div class="kicker muted" style="margin-bottom:8px">История</div><div class="chip-row">${audits.map((a) => `<button class="chip" data-audit="${esc(a.id)}">${fmtDate(a.createdAt)} · ${a.summary?.findings ?? '—'} замечаний</button>`).join('')}</div>`;
+      document.querySelectorAll('[data-audit]').forEach((b) => b.addEventListener('click', () => loadAudit(project, b.dataset.audit)));
+      loadAudit(project, audits[0].id);
+    } else {
+      document.querySelector('#audit-view').innerHTML = `<div class="empty-state"><h3>Аудит ещё не запускался</h3><p>Выберите маршруты и ширины, затем «Запустить аудит». Первый прогон read-only.</p></div>`;
+    }
+  }
+
+  async function loadAudit(project, auditId) {
+    const mount = document.querySelector('#audit-view');
+    if (!mount) return;
+    mount.innerHTML = '<div class="job-line"><span class="spinner-sm"></span> загрузка отчёта…</div>';
+    try {
+      const { audit, findings } = await api(`/api/projects/${project.id}/inspector/${auditId}`);
+      S.audit = { audit, findings };
+      renderFindings(mount);
+    } catch (err) { mount.innerHTML = `<div class="notice notice-danger">${esc(err.message)}</div>`; }
+  }
+
+  function renderFindings(mount) {
+    const { audit, findings } = S.audit;
+    const counts = { defect: 0, deviation: 0, recommendation: 0 };
+    for (const f of findings) counts[f.class] = (counts[f.class] || 0) + 1;
+    const list = S.filter === 'all' ? findings : findings.filter((f) => f.class === S.filter);
+    mount.innerHTML = `
+      <div class="row-between" style="margin-bottom:10px">
+        <div>
+          <div class="kicker">Отчёт ${esc(audit.id)}</div>
+          <p class="muted" style="margin:4px 0 0">${esc(audit.targetUrl)} · ${audit.matrix?.routes?.length || 0} маршрутов · ширины ${esc((audit.matrix?.widths || []).join(', '))} · axe ${audit.summary?.axeAvailable ? 'подключён' : 'недоступен'}</p>
+        </div>
+      </div>
+      <div class="chip-row" style="margin-bottom:14px">
+        <button class="chip" data-f="all" style="${S.filter === 'all' ? 'background:var(--ink);color:#fff' : ''}">Все · ${findings.length}</button>
+        <button class="chip" data-f="defect" style="${S.filter === 'defect' ? 'background:var(--ink);color:#fff' : ''}">Дефекты · ${counts.defect}</button>
+        <button class="chip" data-f="deviation" style="${S.filter === 'deviation' ? 'background:var(--ink);color:#fff' : ''}">Отклонения · ${counts.deviation}</button>
+        <button class="chip" data-f="recommendation" style="${S.filter === 'recommendation' ? 'background:var(--ink);color:#fff' : ''}">Рекомендации · ${counts.recommendation}</button>
+      </div>
+      ${list.length ? `<div class="finding-list">${list.map(findingRow).join('')}</div>` : '<div class="empty-state"><h3>Чисто</h3><p>В этой категории замечаний нет.</p></div>'}
+    `;
+    mount.querySelectorAll('[data-f]').forEach((b) => b.addEventListener('click', () => { S.filter = b.dataset.f; renderFindings(mount); }));
+    mount.querySelectorAll('[data-finding]').forEach((el) => {
+      el.querySelector('[data-crop]')?.addEventListener('click', () => {
+        const item = el.querySelector('.finding-crop');
+        if (item) { item.hidden = !item.hidden; return; }
+        const f = S.audit.findings.find((x) => x.id === el.dataset.finding);
+        if (f?.crop) {
+          const img = document.createElement('div');
+          img.className = 'finding-crop';
+          img.innerHTML = `<img src="${esc(f.crop.replace(/^.*\/media\//, '/media/'))}" alt="Доказательство" loading="lazy">`;
+          el.append(img);
+        } else {
+          toast('Для этого замечания кроп не снят', true);
+        }
+      });
+      el.querySelector('[data-accept]')?.addEventListener('click', () => decide(el.dataset.finding, 'accepted', el));
+      el.querySelector('[data-dismiss]')?.addEventListener('click', () => decide(el.dataset.finding, 'dismissed', el));
+    });
+  }
+
+  function findingRow(f) {
+    const cropPath = f.crop ? f.crop.replace(/^.*\/media\//, '/media/') : '';
+    return `<article class="finding" data-finding="${esc(f.id)}">
+      <div class="finding-head">
+        ${badge(classLabel[f.class] || f.class, classTone(f.class))}
+        <span class="mono finding-rule">${esc(f.rule)}</span>
+        <span class="muted">${esc(f.route)} · ${f.viewport}px · ${esc(f.locale)}</span>
+        ${f.blocking ? badge('блокирующее', 'danger') : ''}
+        <span class="finding-status">${esc(f.status === 'open' ? 'новое' : f.status === 'accepted' ? 'принято' : 'отклонено')}</span>
+      </div>
+      <p class="finding-reason">${esc(f.reason)}</p>
+      ${f.selector ? `<div class="mono finding-selector">${esc(f.selector)}</div>` : ''}
+      <div class="row-gap">
+        <button class="btn btn-ghost btn-sm" data-crop>${cropPath ? 'Доказательство' : 'Без кропа'}</button>
+        <button class="btn btn-ghost btn-sm" data-accept>Принять</button>
+        <button class="btn btn-ghost btn-sm" data-dismiss>Отклонить</button>
+      </div>
+    </article>`;
+  }
+
+  async function decide(id, status, el) {
+    try {
+      await api(`/api/engine/findings/${id}`, { method: 'PATCH', body: { status } });
+      const f = S.audit.findings.find((x) => x.id === id);
+      if (f) f.status = status;
+      el.querySelector('.finding-status').textContent = status === 'accepted' ? 'принято' : 'отклонено';
+      toast(status === 'accepted' ? 'Замечание принято' : 'Замечание отклонено');
+    } catch (err) { toast(err.message, true); }
+  }
+
+  /* ---------------- library ---------------- */
+
+  async function renderLibrary(project) {
+    setMain('<div class="job-line"><span class="spinner-sm"></span> библиотека…</div>');
+    let data;
+    try { data = await api('/api/engine/library?brand=sapun'); }
+    catch (err) { setMain(`<div class="empty-state"><h3>Библиотека недоступна</h3><p>${esc(err.message)}</p></div>`); return; }
+    S.lib = data;
+
+    setShell(project, 'library', `
+      <div class="row-between" style="margin-bottom:12px">
+        <div class="kicker muted">Design Library · ${esc(data.brand.name)}. Каждый компонент объявляет геометрическую ёмкость; утверждение фиксирует хеши файлов.</div>
+        <button class="btn btn-ghost btn-sm" id="verify-lib">Проверить хеши</button>
+      </div>
+      <div id="verify-result"></div>
+      <div class="card-grid">${data.items.map(libCard).join('')}</div>
+      <div id="lib-preview" style="margin-top:20px"></div>
+    `);
+
+    document.querySelector('#verify-lib').addEventListener('click', async () => {
+      try {
+        const res = await api('/api/engine/library/verify?brand=sapun');
+        document.querySelector('#verify-result').innerHTML = `<div class="notice ${res.ok ? 'notice-ok' : 'notice-danger'}">
+          ${res.ok ? 'Все утверждённые компоненты совпадают с зафиксированными хешами.' : 'Обнаружены расхождения.'}
+          ${res.items.filter((i) => !i.ok).map((i) => `<div class="mono">${esc(i.item)}: ${esc((i.problems || []).map((p) => `${p.file} — ${p.problem}`).join('; '))}</div>`).join('')}
+        </div>`;
+      } catch (err) { toast(err.message, true); }
+    });
+
+    document.querySelectorAll('[data-preview]').forEach((b) => b.addEventListener('click', () => {
+      const item = data.items.find((i) => i.id === b.dataset.preview);
+      const mount = document.querySelector('#lib-preview');
+      mount.innerHTML = `<section class="panel">
+        <div class="row-between" style="padding:12px 16px;border-bottom:1px solid var(--line)">
+          <strong>${esc(item.slug)}</strong>
+          <div class="chip-row">
+            <button class="chip" data-w="1440">1440</button>
+            <button class="chip" data-w="390">390</button>
+            <button class="chip" data-w="320">320</button>
+            <button class="btn btn-ghost btn-sm" data-close>Закрыть</button>
+          </div>
+        </div>
+        <iframe id="lib-frame" src="/api/engine/library/items/${esc(item.id)}/preview" style="width:100%;height:60vh;border:0;background:#fff"></iframe>
+      </section>`;
+      mount.querySelector('[data-close]').addEventListener('click', () => { mount.innerHTML = ''; });
+      mount.querySelectorAll('[data-w]').forEach((w) => w.addEventListener('click', () => {
+        mount.querySelector('#lib-frame').style.width = `${w.dataset.w}px`;
+        mount.querySelector('#lib-frame').style.margin = '0 auto';
+        mount.querySelector('#lib-frame').style.display = 'block';
+      }));
+      mount.scrollIntoView({ behavior: 'smooth' });
+    }));
+
+    document.querySelectorAll('[data-approve]').forEach((b) => b.addEventListener('click', async () => {
+      if (!confirm('Утвердить компонент? Будут зафиксированы хеши всех файлов. Изменение потребует нового утверждения.')) return;
+      try {
+        await api(`/api/library/items/${b.dataset.approve}/approve`, { method: 'POST', body: {} });
+        toast('Компонент утверждён');
+        renderLibrary(project);
+      } catch (err) { toast(err.message, true); }
+    }));
+  }
+
+  function libCard(item) {
+    const status = item.status === 'locked' ? badge('утверждён', 'accent') : item.status === 'drift' ? badge('расхождение', 'danger') : badge('черновик', 'warn');
+    const m = item.manifest || {};
+    const slots = Object.keys(m.slots || {}).length;
+    return `<article class="panel panel-pad lib-card">
+      <div class="row-between"><div class="kicker muted">${esc(item.kind)}</div>${status}</div>
+      <h3 style="margin:8px 0 4px">${esc(m.title || item.slug)}</h3>
+      <p class="muted" style="margin:0 0 10px">${slots} слотов · v${item.version} · <span class="mono">${esc((item.contentHash || '').slice(0, 10))}</span></p>
+      ${m.adaptations ? `<div class="chip-row" style="margin-bottom:10px">${m.adaptations.map((a) => `<span class="badge">${esc(a.id)}</span>`).join('')}</div>` : ''}
+      <div class="row-gap">
+        <button class="btn btn-ghost btn-sm" data-preview="${esc(item.id)}">Предпросмотр</button>
+        <button class="btn ${item.status === 'locked' ? 'btn-ghost' : 'btn-accent'} btn-sm" data-approve="${esc(item.id)}" ${item.status === 'locked' ? 'disabled' : ''}>${item.status === 'locked' ? 'Утверждён' : 'Утвердить'}</button>
+      </div>
+    </article>`;
+  }
+
+  /* ---------------- composition ---------------- */
+
+  async function renderComposition(project) {
+    setMain('<div class="job-line"><span class="spinner-sm"></span> композиция…</div>');
+    let data;
+    try { data = await api(`/api/projects/${project.id}/composition`); }
+    catch (err) { setMain(`<div class="empty-state"><h3>Композиция недоступна</h3><p>${esc(err.message)}</p></div>`); return; }
+    let plans = [];
+    try { plans = (await api(`/api/projects/${project.id}/composition/plans`)).plans || []; } catch { plans = []; }
+
+    setShell(project, 'composition', `
+      <div class="kicker muted" style="margin-bottom:10px">Layout Engine выбирает композицию по фактическому содержанию и подтверждает пригодность измерением в браузере. Если ничего не подходит — честный NO_FIT.</div>
+      <section class="panel panel-pad">
+        <div class="grid-2">
+          <label>Содержание<select class="input" id="comp-content">${data.content.map((c) => `<option value="${esc(c.id)}">${esc(c.title)} · ${c.sections} секции</option>`).join('')}</select></label>
+          <div class="row-gap" style="align-items:flex-end"><button class="btn btn-accent" id="comp-run">Собрать и измерить</button></div>
+        </div>
+        <div id="comp-progress" style="margin-top:12px"></div>
+      </section>
+      <div id="comp-result" style="margin-top:18px"></div>
+      ${plans.length ? `<div style="margin-top:24px"><div class="kicker muted" style="margin-bottom:8px">Последние планы</div><div class="chip-row">${plans.map((p) => `<button class="chip" data-plan="${esc(p.previewUrl)}">${fmtDate(p.createdAt)} · ${esc(p.chain.map((c) => c.pattern).join(' → '))}</button>`).join('')}</div></div>` : ''}
+    `);
+
+    document.querySelectorAll('[data-plan]').forEach((b) => b.addEventListener('click', () => window.open(b.dataset.plan, '_blank')));
+
+    document.querySelector('#comp-run').addEventListener('click', async () => {
+      const mount = document.querySelector('#comp-progress');
+      mount.innerHTML = '<div class="job-line"><span class="spinner-sm"></span> сборка и измерение…</div>';
+      try {
+        const { jobId } = await api(`/api/projects/${project.id}/composition/preview`, { method: 'POST', body: { contentId: document.querySelector('#comp-content').value, brand: 'sapun' } });
+        pollJob(jobId, mount, (result) => renderCompResult(result));
+      } catch (err) { mount.innerHTML = `<div class="notice notice-danger">${esc(err.message)}</div>`; }
+    });
+  }
+
+  function renderCompResult(result) {
+    const mount = document.querySelector('#comp-result');
+    if (result.status === 'NO_FIT') {
+      mount.innerHTML = `<section class="panel panel-pad">
+        <div class="kicker" style="color:var(--danger)">NO_FIT</div>
+        <h3>Ни один утверждённый паттерн не выдержал измерение</h3>
+        <p class="muted">${esc(result.message)}</p>
+        ${result.noFit.map((n) => `<div class="notice notice-warn"><strong>Секция ${n.index + 1}: ${esc(n.heading || '')}</strong>
+          <ul>${n.attempts.map((a) => `<li><span class="mono">${esc(a.pattern)}</span> — ${esc((a.reasons || []).join('; '))}</li>`).join('')}</ul></div>`).join('')}
+      </section>`;
+      return;
+    }
+    const verif = Object.entries(result.verification).map(([w, v]) => `<tr><td>${w}</td><td>${v.docOverflowX ? '<span class="badge danger">overflow</span>' : '<span class="badge">ok</span>'}</td><td>${v.pageHeight}px</td><td>${v.sections.map((s) => `${esc(s.pattern)} ${s.fit.ok ? '✓' : '✕'}`).join(' · ')}</td></tr>`).join('');
+    const decisions = result.decisions.map((d) => `<tr><td>${d.index + 1}</td><td>${esc(d.type)}</td><td class="mono">${esc(d.pattern)}</td><td>${esc(d.variant)}</td><td>${d.slots?.heading?.lines ?? '—'}</td><td>${d.slots?.body?.lines ?? '—'}</td><td>${d.slots?.body?.fill ? Math.round(d.slots.body.fill * 100) + '%' : '—'}</td></tr>`).join('');
+    mount.innerHTML = `<section class="panel panel-pad">
+      <div class="row-between"><div><div class="kicker" style="color:var(--olive)">PASS</div><h3 style="margin:4px 0">Композиция собрана и измерена</h3></div>
+        <div class="row-gap"><a class="btn btn-ghost btn-sm" href="${esc(result.previewUrl)}" target="_blank">Открыть превью</a><a class="btn btn-accent btn-sm" href="${esc(result.compareUrl)}" target="_blank">Было / стало</a></div></div>
+      <p class="muted">Хеш результата <span class="mono">${esc(result.htmlHash.slice(0, 16))}</span> — детерминированный: повторный прогон без участия модели даёт тот же результат.</p>
+      <h4 style="margin:16px 0 6px">Решения по секциям</h4>
+      <table class="table"><thead><tr><th>#</th><th>Тип содержания</th><th>Паттерн</th><th>Вариант</th><th>H строк</th><th>body строк</th><th>Заполнение</th></tr></thead><tbody>${decisions}</tbody></table>
+      <h4 style="margin:16px 0 6px">Проверка по ширинам</h4>
+      <table class="table"><thead><tr><th>Ширина</th><th>Overflow</th><th>Высота</th><th>Контракт</th></tr></thead><tbody>${verif}</tbody></table>
+      <div style="margin-top:16px"><iframe src="${esc(result.previewUrl)}" style="width:100%;height:70vh;border:1px solid var(--line);border-radius:10px;background:#fff"></iframe></div>
+    </section>`;
+  }
+
+  /* ---------------- entry ---------------- */
+
+  return {
+    tabsForExisting() {
+      return [['brief', 'Обзор'], ['inspector', 'Инспектор'], ['library', 'Библиотека'], ['composition', 'Композиция'], ['build', 'Проект'], ['tasks', 'Задачи']];
+    },
+    async render(view, project) {
+      if (view === 'inspector') { await renderInspector(project); return true; }
+      if (view === 'library') { await renderLibrary(project); return true; }
+      if (view === 'composition') { await renderComposition(project); return true; }
+      return false;
+    },
+  };
+}

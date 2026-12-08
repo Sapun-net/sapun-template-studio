@@ -1,0 +1,28 @@
+{
+  "slug": "text-block",
+  "kind": "section",
+  "version": 1,
+  "title": "Текстовая секция: заголовок, абзацы, необязательные действия",
+  "slots": {
+    "eyebrow": { "required": false, "max_lines": 1 },
+    "heading": { "required": true, "min_lines": 1, "max_lines": 2 },
+    "body": { "required": true, "min_lines": 2, "max_lines": 8, "max_paragraphs": 4 },
+    "actions": { "required": false, "max_items": 2 }
+  },
+  "adaptations": [
+    { "id": "measure", "min": 768 },
+    { "id": "stacked", "min": 0 }
+  ],
+  "fallbacks": [],
+  "locales": ["ru", "en"],
+  "budget_chars": { "heading": 90, "body": 1400 },
+  "example": {
+    "eyebrow": "Подход",
+    "heading": "Начните с задачи, а не с технологии.",
+    "body": [
+      "Найдите задачу, которая отнимает время сейчас. Для каждой услуги показаны рабочая цепочка, практический результат и решения, которые остаются за человеком.",
+      "AI готовит структуру, черновики и напоминания. Цена, условия и финальное решение остаются за человеком."
+    ],
+    "actions": [{ "label": "Разобрать процесс" }]
+  }
+}

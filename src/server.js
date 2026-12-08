@@ -42,6 +42,7 @@ import {
 import {
   DATA_DIR, PUBLIC_DIR, DOWNLOAD_DIR, downloadFile, ensureDir, id, nowIso, sha256File, logStep, execFileP,
 } from './util.js';
+import { handleEngineApi } from './engine/api.js';
 
 const PORT = Number(process.env.PORT || 4123);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -291,6 +292,9 @@ const server = http.createServer(async (req, res) => {
       json(res, 200, { ok: true, app: 'SAPUN Site Studio', version: '0.1.0', time: nowIso(), adapters: ADAPTERS.map((a) => ({ id: a.id, label: a.label })) });
       return;
     }
+
+    // Design Engine subsystem: /api/projects/:id/{site,inspector,baseline,composition}, /api/engine/*, /api/library/*
+    if (await handleEngineApi({ req, res, pathname, searchParams: url.searchParams, json, readBody })) return;
 
     if (pathname === '/api/projects' && req.method === 'GET') {
       json(res, 200, { projects: listProjects() });
@@ -1303,7 +1307,7 @@ const server = http.createServer(async (req, res) => {
       await fileResponse(res, path.join(PUBLIC_DIR, 'index.html'));
       return;
     }
-    if (pathname === '/app.js' || pathname === '/styles.css' || pathname === '/favicon.svg') {
+    if (pathname === '/app.js' || pathname === '/engine.js' || pathname === '/styles.css' || pathname === '/favicon.svg') {
       await fileResponse(res, path.join(PUBLIC_DIR, pathname.slice(1)));
       return;
     }

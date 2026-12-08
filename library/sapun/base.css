@@ -1,0 +1,75 @@
+/* SAPUN brand base — только токены и общие правила.
+   Размеры, цвета и отступы берутся из brand.json и не переопределяются секциями. */
+:root {
+  --de-bg: #fafaf7;
+  --de-surface: #ffffff;
+  --de-fg: #111111;
+  --de-muted: #f4f3ef;
+  --de-muted-fg: #6b6b63;
+  --de-line: #e5e2da;
+  --de-accent: #b7791f;
+  --de-accent-strong: #9c651a;
+  --de-container: 1240px;
+  --de-measure: 720px;
+  --de-s1: 4px; --de-s2: 8px; --de-s3: 12px; --de-s4: 16px;
+  --de-s5: 24px; --de-s6: 32px; --de-s7: 40px; --de-s8: 48px;
+  --de-s9: 64px; --de-s10: 96px;
+  --de-r1: 6px; --de-r2: 10px; --de-r3: 14px; --de-r4: 22px;
+  --de-font: "Avenir Next", Inter, "Geist Sans", Manrope, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Arial, sans-serif;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body {
+  background: var(--de-bg);
+  color: var(--de-fg);
+  font-family: var(--de-font);
+  font-size: 16px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+.de-section { padding: 72px 0; border-bottom: 1px solid var(--de-line); }
+.de-section:last-child { border-bottom: 0; }
+.de-container { width: 100%; max-width: var(--de-container); margin: 0 auto; padding: 0 24px; }
+
+.de-eyebrow {
+  margin: 0 0 var(--de-s3);
+  font-size: 13px; font-weight: 700; letter-spacing: .08em;
+  text-transform: uppercase; color: var(--de-muted-fg);
+}
+.de-h1 {
+  margin: 0 0 var(--de-s5);
+  font-size: 56px; line-height: 1.06; font-weight: 600; letter-spacing: -.02em;
+  text-wrap: balance;
+}
+.de-h2 {
+  margin: 0 0 var(--de-s4);
+  font-size: 32px; line-height: 1.14; font-weight: 600; letter-spacing: -.015em;
+  text-wrap: balance;
+}
+.de-h3 { margin: 0 0 var(--de-s2); font-size: 18px; line-height: 1.3; font-weight: 600; }
+
+.de-body { margin: 0; color: var(--de-muted-fg); font-size: 17px; line-height: 1.65; max-width: var(--de-measure); text-wrap: pretty; }
+.de-body p { margin: 0 0 var(--de-s4); }
+.de-body p:last-child { margin-bottom: 0; }
+.de-body ul { margin: 0; padding-left: 20px; }
+.de-body li { margin: 0 0 var(--de-s2); }
+
+.de-actions { display: flex; flex-wrap: wrap; gap: var(--de-s3); margin-top: var(--de-s6); }
+.de-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-height: 44px; padding: 0 20px; border-radius: var(--de-r2);
+  border: 1px solid var(--de-line); background: var(--de-surface); color: var(--de-fg);
+  font: 600 15px/1 var(--de-font); text-decoration: none;
+}
+.de-btn--primary { background: var(--de-fg); border-color: var(--de-fg); color: #fff; }
+
+@media (max-width: 767px) {
+  .de-section { padding: 48px 0; }
+  .de-container { padding: 0 20px; }
+  .de-h1 { font-size: 36px; }
+  .de-h2 { font-size: 26px; }
+  .de-body { font-size: 16px; }
+}

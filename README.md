@@ -71,7 +71,36 @@ npm run approval:acceptance # изолированная копия БД: под
 npm run runtime:acceptance # запуск кнопкой, сайт, каталог, корзина, mobile, stop/restart (нужен запущенный сервер)
 npm run agent:acceptance  # реальный Hermes+DeepSeek: задача → план → утверждение → worktree → review → память (нужен сервер и тестовый проект)
 npm run e2e              # полный браузерный сценарий (нужен запущенный сервер)
+npm run test:design-engine # правила Inspector, fit Layout Engine, slot-рендер, pixel diff
 ```
+
+## Design Engine (встроенная подсистема)
+
+Архитектура: [`docs/DESIGN-ENGINE-ARCHITECTURE.md`](docs/DESIGN-ENGINE-ARCHITECTURE.md).
+Решение владельца: [DEC-2026-12-08-002](https://github.com/Sapun-net/ai-knowledge/blob/master/wiki/decisions/DEC-2026-12-08-002-sapun-design-engine-in-site-studio.md).
+
+Студия работает с двумя типами проектов:
+
+- `template` — прежний путь: бриф → поиск шаблона → утверждение → Lock → сборка.
+- `existing` — подключённый действующий сайт: **Инспектор**, **Библиотека**, **Композиция**.
+
+Что делает подсистема:
+
+- **Design Inspector** измеряет реальную страницу в Chrome (снимки, геометрия секций, строки текста по line box, выравнивания, карточки, доступность через `axe-core`) и делит замечания на `defect` / `deviation` / `recommendation`. Каждое замечание несёт селектор, замер и визуальный кроп.
+- **Design Library** хранит утверждённые секции в `library/<brand>/` с манифестом геометрической ёмкости; утверждение фиксирует `sha256` файлов и защищено тем же механизмом `protected-files`, что и `TEMPLATE-LOCK.md`.
+- **Layout Engine** собирает страницу из утверждённых паттернов: предфильтр по объёму, затем **измерение в браузере** (число и ширина строк, заполнение, переносы, overflow на 320–1920). Если ничего не подходит — `NO_FIT` с причинами, а не втискивание содержания.
+
+Аудит не изменяет production: страницы только читаются, исправления живут в отдельном worktree/предпросмотре.
+
+```bash
+# подключить существующий сайт и запустить аудит (read-only)
+curl -X POST localhost:4123/api/projects/<id>/site -H 'content-type: application/json' \
+  -d '{"baseUrl":"https://sapun.net","routes":["/","/ru","/services"],"locales":["en","ru"]}'
+curl -X POST localhost:4123/api/projects/<id>/inspector/run -H 'content-type: application/json' \
+  -d '{"routes":["/ru/services"],"widths":[1440,390],"locales":["ru"]}'
+```
+
+Текущее состояние: работает на ветке `feat/design-engine`; ветка `main` не изменена.
 
 ## Как устроено
 
@@ -92,6 +121,8 @@ src/worktree.js         Git worktree для задачи, status, diff и commit
 src/builder.js          закреплённый источник → рабочая папка
 src/lock.js             TEMPLATE-LOCK
 src/fidelity.js         структурная и пиксельная сверка
+src/engine/             Design Engine: store, inspector (collect/rules/run), library, layout (render/measure/engine)
+library/<brand>/        утверждённые секции, токены бренда и примеры содержания
 src/db.js               SQLite (node:sqlite), WAL
 data/                   БД, снимки, архивы, workspace (gitignored)
 ```

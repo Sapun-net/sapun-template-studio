@@ -1,0 +1,246 @@
+import { getProject } from '../db.js';
+import { RULESET_VERSION } from './inspector/rules.js';
+import { runInspector, captureBaselines } from './inspector/run.js';
+import { buildComposition } from './layout/engine.js';
+import { listContent } from './layout/render.js';
+import { syncBrandLibrary, approveItem, verifyLibrary } from './library.js';
+import { loadBrand, loadPattern, renderSection, buildDocument } from './layout/render.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DATA_DIR } from '../util.js';
+import {
+  ensureEngineSchema, getClientSite, saveClientSite, setProjectKind, listBrands, getBrand,
+  listLibraryItems, getLibraryItem, createAudit, getAudit, listAudits, getFindings, updateFinding,
+  listBaselines, listPlans,
+} from './store.js';
+
+const jobs = new Map();
+const jobView = (j) => ({ id: j.id, kind: j.kind, status: j.status, progress: j.progress, result: j.result, error: j.error, startedAt: j.startedAt, finishedAt: j.finishedAt });
+
+function startJob(kind, fn) {
+  const id = `job_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  const job = { id, kind, status: 'running', progress: { done: 0, total: 0 }, result: null, error: '', startedAt: new Date().toISOString(), finishedAt: '' };
+  jobs.set(id, job);
+  // keep the map small
+  if (jobs.size > 50) for (const [k, v] of jobs) { if (v.status !== 'running') jobs.delete(k); }
+  Promise.resolve().then(() => fn((progress) => { job.progress = progress; }))
+    .then((result) => { job.result = result; job.status = 'done'; job.finishedAt = new Date().toISOString(); })
+    .catch((err) => { job.error = err.message; job.status = 'error'; job.finishedAt = new Date().toISOString(); });
+  return job;
+}
+
+const asArray = (v, fallback = []) => (Array.isArray(v) ? v : typeof v === 'string' && v.trim() ? v.split(/[\n,]/).map((s) => s.trim()).filter(Boolean) : fallback);
+
+export async function handleEngineApi({ req, res, pathname, searchParams, json, readBody }) {
+  if (!pathname.startsWith('/api/engine') && !pathname.startsWith('/api/projects') && !pathname.startsWith('/api/library')) return false;
+  ensureEngineSchema();
+
+  /* ---------- brands & library ---------- */
+
+  if (pathname === '/api/engine/brands' && req.method === 'GET') {
+    let brands = listBrands();
+    if (!brands.length) { try { syncBrandLibrary('sapun'); brands = listBrands(); } catch { /* no library yet */ } }
+    json(res, 200, { brands });
+    return true;
+  }
+
+  if (pathname.startsWith('/api/engine/library/') && pathname.endsWith('/sync') && req.method === 'POST') {
+    const brand = pathname.split('/')[4];
+    try { json(res, 200, syncBrandLibrary(brand)); } catch (err) { json(res, 409, { error: err.message }); }
+    return true;
+  }
+
+  if (pathname === '/api/engine/library' && req.method === 'GET') {
+    const slug = searchParams.get('brand') || 'sapun';
+    try {
+      const synced = syncBrandLibrary(slug);
+      const items = listLibraryItems(synced.brand.id);
+      json(res, 200, { brand: synced.brand, items });
+    } catch (err) { json(res, 409, { error: err.message }); }
+    return true;
+  }
+
+  if (pathname === '/api/engine/library/verify' && req.method === 'GET') {
+    try { json(res, 200, verifyLibrary(searchParams.get('brand') || 'sapun')); } catch (err) { json(res, 409, { error: err.message }); }
+    return true;
+  }
+
+  const previewMatch = pathname.match(/^\/api\/engine\/library\/items\/([^/]+)\/preview$/);
+  if (previewMatch && req.method === 'GET') {
+    const item = getLibraryItem(previewMatch[1]);
+    if (!item) { json(res, 404, { error: 'Компонент не найден' }); return true; }
+    const brandRow = getBrand(item.brandId) || getBrand('sapun');
+    try {
+      const { brand, baseCss } = loadBrand(brandRow.slug);
+      const pattern = loadPattern(brandRow.slug, item.slug);
+      const example = pattern.manifest.example || {};
+      const variant = (pattern.manifest.adaptations?.[0]?.id) || 'default';
+      const html = buildDocument({
+        brand, baseCss, usedPatterns: [pattern],
+        sectionsHtml: renderSection(pattern, example, variant),
+        title: `${item.slug} — preview`,
+      });
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+      res.end(html);
+    } catch (err) { json(res, 409, { error: err.message }); }
+    return true;
+  }
+
+  const approveMatch = pathname.match(/^\/api\/library\/items\/([^/]+)\/approve$/);
+  if (approveMatch && req.method === 'POST') {
+    try { json(res, 200, { item: approveItem(approveMatch[1]) }); } catch (err) { json(res, 409, { error: err.message }); }
+    return true;
+  }
+
+  /* ---------- jobs ---------- */
+
+  const jobMatch = pathname.match(/^\/api\/engine\/jobs\/([^/]+)$/);
+  if (jobMatch && req.method === 'GET') {
+    const job = jobs.get(jobMatch[1]);
+    if (!job) { json(res, 404, { error: 'Задача не найдена' }); return true; }
+    json(res, 200, { job: jobView(job) });
+    return true;
+  }
+
+  /* ---------- findings ---------- */
+
+  const findingMatch = pathname.match(/^\/api\/engine\/findings\/([^/]+)$/);
+  if (findingMatch && req.method === 'PATCH') {
+    const body = await readBody(req);
+    if (body.status && !['accepted', 'dismissed', 'open'].includes(body.status)) { json(res, 400, { error: 'Недопустимый статус' }); return true; }
+    const updated = updateFinding(findingMatch[1], { status: body.status, note: body.note });
+    json(res, updated ? 200 : 404, updated ? { finding: updated } : { error: 'Замечание не найдено' });
+    return true;
+  }
+
+  /* ---------- project-scoped ---------- */
+
+  const projectMatch = pathname.match(/^\/api\/projects\/([^/]+)\/(site|inspector|baseline|composition)(\/.*)?$/);
+  if (!projectMatch) return false;
+  const project = getProject(projectMatch[1]);
+  if (!project) { json(res, 404, { error: 'Проект не найден' }); return true; }
+  const projectId = project.id;
+  const area = projectMatch[2];
+  const rest = projectMatch[3] || '';
+
+  if (area === 'site') {
+    if (req.method === 'GET') {
+      json(res, 200, { site: getClientSite(projectId), kind: project.kind || 'template' });
+      return true;
+    }
+    if (req.method === 'POST') {
+      const body = await readBody(req);
+      const baseUrl = String(body.baseUrl || '').trim();
+      let parsed;
+      try { parsed = new URL(baseUrl); } catch { json(res, 400, { error: 'Укажите корректный http(s) URL сайта' }); return true; }
+      if (!['http:', 'https:'].includes(parsed.protocol)) { json(res, 400, { error: 'Только http(s)' }); return true; }
+      const routes = asArray(body.routes, ['/']);
+      const locales = asArray(body.locales, ['en']);
+      const site = saveClientSite({
+        projectId,
+        baseUrl: parsed.origin,
+        repoPath: String(body.repoPath || '').trim(),
+        routes: routes.length ? routes : ['/'],
+        locales: locales.length ? locales : ['en'],
+      });
+      json(res, 200, { site, kind: 'existing' });
+      return true;
+    }
+  }
+
+  if (area === 'inspector') {
+    if (req.method === 'GET' && !rest) {
+      json(res, 200, { audits: listAudits(projectId), site: getClientSite(projectId), baselines: listBaselines(projectId) });
+      return true;
+    }
+    if (req.method === 'GET' && rest.length > 1) {
+      const auditId = rest.slice(1);
+      const audit = getAudit(auditId);
+      if (!audit || audit.projectId !== projectId) { json(res, 404, { error: 'Аудит не найден' }); return true; }
+      json(res, 200, { audit, findings: getFindings(auditId) });
+      return true;
+    }
+    if (req.method === 'POST' && rest === '/run') {
+      const site = getClientSite(projectId);
+      if (!site?.baseUrl) { json(res, 409, { error: 'Сначала подключите существующий сайт' }); return true; }
+      const body = await readBody(req);
+      const routes = asArray(body.routes, site.routes.length ? site.routes : ['/']);
+      const widths = asArray(body.widths, [1440, 390]).map(Number).filter((n) => n >= 320 && n <= 2560);
+      const locales = asArray(body.locales, site.locales.length ? site.locales : ['en']);
+      const brandSlug = body.brand || project.brand_id || 'sapun';
+      const brand = getBrand(brandSlug);
+      const auditId = createAudit({
+        projectId,
+        targetUrl: site.baseUrl,
+        rulesetHash: RULESET_VERSION,
+        matrix: { routes, widths, locales, brand: brandSlug },
+      });
+      const job = startJob('inspector', async (progress) => {
+        const result = await runInspector({
+          auditId, projectId, baseUrl: site.baseUrl,
+          routes, widths: widths.length ? widths : [1440, 390], locales: locales.length ? locales : ['en'],
+          brand, onProgress: progress,
+        });
+        return { auditId, summary: result.summary };
+      });
+      json(res, 202, { jobId: job.id, auditId });
+      return true;
+    }
+  }
+
+  if (area === 'baseline') {
+    if (req.method === 'POST') {
+      const site = getClientSite(projectId);
+      if (!site?.baseUrl) { json(res, 409, { error: 'Сначала подключите существующий сайт' }); return true; }
+      const body = await readBody(req);
+      const kind = body.kind === 'owner_approved' ? 'owner_approved' : 'production_start';
+      const routes = asArray(body.routes, site.routes.length ? site.routes : ['/']);
+      const widths = asArray(body.widths, [1440, 390]).map(Number);
+      const locales = asArray(body.locales, site.locales.length ? site.locales : ['en']);
+      const job = startJob('baseline', async (progress) => {
+        const result = await captureBaselines({ projectId, baseUrl: site.baseUrl, routes, widths, locales, kind, onProgress: progress });
+        return { saved: result.saved.length, kind: result.kind };
+      });
+      json(res, 202, { jobId: job.id });
+      return true;
+    }
+  }
+
+  if (area === 'composition') {
+    if (req.method === 'GET' && !rest) {
+      let content = [];
+      try { content = listContent(project.brand_id || 'sapun'); } catch { content = []; }
+      json(res, 200, { content, brands: listBrands() });
+      return true;
+    }
+    if (req.method === 'GET' && rest === '/plans') {
+      const rows = listPlans(projectId);
+      json(res, 200, {
+        plans: rows.map((r) => ({
+          ...r,
+          previewUrl: r.previewPath ? `/media/layout/${path.basename(path.dirname(r.previewPath))}/preview.html` : '',
+          compareUrl: r.previewPath ? `/media/layout/${path.basename(path.dirname(r.previewPath))}/compare.html` : '',
+        })),
+      });
+      return true;
+    }
+    if (req.method === 'POST' && rest === '/preview') {
+      const body = await readBody(req);
+      const site = getClientSite(projectId);
+      const contentId = String(body.contentId || 'services-ru');
+      const beforeUrl = body.beforeUrl || (site?.baseUrl ? new URL(contentId === 'services-ru' ? '/ru/services' : '/', site.baseUrl).toString() : '');
+      const job = startJob('composition', async () => buildComposition({
+        projectId,
+        brandSlug: body.brand || project.brand_id || 'sapun',
+        contentId,
+        beforeUrl,
+      }));
+      json(res, 202, { jobId: job.id });
+      return true;
+    }
+  }
+
+  return false;
+}
+
+export { jobs as engineJobs };

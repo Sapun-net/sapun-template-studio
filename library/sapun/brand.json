@@ -1,0 +1,52 @@
+{
+  "slug": "sapun",
+  "name": "SAPUN",
+  "version": 1,
+  "tokens": {
+    "color": {
+      "background": "#fafaf7",
+      "surface": "#ffffff",
+      "foreground": "#111111",
+      "muted": "#f4f3ef",
+      "mutedForeground": "#6b6b63",
+      "line": "#e5e2da",
+      "accent": "#b7791f",
+      "accentStrong": "#9c651a"
+    },
+    "font": {
+      "body": "\"Avenir Next\", Inter, \"Geist Sans\", Manrope, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", Arial, sans-serif",
+      "heading": "\"Avenir Next\", Inter, \"Geist Sans\", Manrope, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", Arial, sans-serif"
+    },
+    "fontScale": [13, 14, 15, 16, 17, 18, 22, 28, 32, 40, 56],
+    "space": [4, 8, 12, 16, 24, 32, 40, 48, 64, 96],
+    "radius": [6, 10, 14, 22],
+    "container": 1240,
+    "measure": 720,
+    "breakpoint": [320, 390, 768, 1024, 1440, 1920]
+  },
+  "thresholds": {
+    "body_px_min": 14,
+    "line_height_body": [1.45, 1.75],
+    "line_fill_min": 0.72,
+    "line_length_em": [22, 38],
+    "heading_lines_max": { "h1": 3, "h2": 2, "h3": 2 },
+    "section_gap_tolerance_pct": 25,
+    "tap_target_px": 44,
+    "contrast_body": 4.5,
+    "contrast_large": 3,
+    "regression_warn_pct": 0.5,
+    "regression_block_pct": 2
+  },
+  "intent": {
+    "allowed_short_lines": ["lead", "eyebrow", "caption", "quote"],
+    "deliberate_whitespace": ["hero", "cta-band"],
+    "allowed_asymmetry": ["editorial-split"],
+    "notes": "Лид и надзаголовок короче коридора по замыслу. Пустота перед CTA — разделитель, не дефект."
+  },
+  "source": {
+    "kind": "project",
+    "repo": "Sapun-net/sapun",
+    "design_doc": "docs/SAPUN_DESIGN_SYSTEM_FOR_CODEX.md",
+    "tokens_from": "src/app/globals.css"
+  }
+}

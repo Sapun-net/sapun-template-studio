@@ -10,7 +10,7 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "test": "node --test tests/unit.test.js tests/runtime-static.test.js tests/agent-memory.test.js tests/attachments.test.js tests/hermes-stream.test.js tests/agent-continuation.test.js tests/agent-hardening.test.js tests/protected-files.test.js",
+    "test": "node --test tests/unit.test.js tests/runtime-static.test.js tests/agent-memory.test.js tests/attachments.test.js tests/hermes-stream.test.js tests/agent-continuation.test.js tests/agent-hardening.test.js tests/protected-files.test.js tests/design-engine.test.js",
     "test:agent": "node --test tests/agent-memory.test.js",
     "test:integration": "node --test tests/integration.test.js",
     "viewer:acceptance": "node tests/viewer-acceptance.mjs",
@@ -25,9 +25,11 @@
     "agent:hardening:acceptance": "node tests/agent-hardening-acceptance.mjs",
     "hermes:native": "python3 tests/hermes-native-acceptance.py",
     "hermes:native:recovery": "python3 tests/hermes-native-recovery.py",
-    "protected:acceptance": "node tests/protected-files-acceptance.mjs"
+    "protected:acceptance": "node tests/protected-files-acceptance.mjs",
+    "test:design-engine": "node --test tests/design-engine.test.js"
   },
   "dependencies": {
+    "axe-core": "^4.14.1",
     "cheerio": "^1.1.2",
     "playwright-core": "^1.57.0",
     "pngjs": "^7.0.0"
