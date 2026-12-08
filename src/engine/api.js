@@ -9,6 +9,7 @@ import { libraryMeasures, measurePageBlocks, renderPlanCss, writePlanToWorktree 
 import { listContent } from './layout/render.js';
 import { saveComparison, listComparisons } from './store.js';
 import { syncBrandLibrary, approveItem, verifyLibrary, ensureBrandShareLocked } from './library.js';
+import { listProfessional, renderProfessionalView, renderCompare, decideProfessional, addProfessionalSource } from './professional.js';
 import { loadBrand, loadPattern, renderSection, buildDocument } from './layout/render.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -101,6 +102,44 @@ export async function handleEngineApi({ req, res, pathname, searchParams, json, 
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
       res.end(html);
     } catch (err) { json(res, 409, { error: err.message }); }
+    return true;
+  }
+
+  /* ---------- professional compositions (library of real sources) ---------- */
+
+  if (pathname === '/api/engine/professional' && req.method === 'GET') {
+    json(res, 200, listProfessional());
+    return true;
+  }
+
+  if (pathname === '/api/engine/professional/compare' && req.method === 'GET') {
+    const html = renderCompare(searchParams.get('a'), searchParams.get('b'));
+    if (!html) { json(res, 404, { error: 'Вариант не найден' }); return true; }
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+    res.end(html);
+    return true;
+  }
+
+  if (pathname === '/api/engine/professional/sources' && req.method === 'POST') {
+    const body = await readBody(req);
+    try { json(res, 200, { source: addProfessionalSource(body) }); } catch (err) { json(res, 400, { error: err.message }); }
+    return true;
+  }
+
+  const proView = pathname.match(/^\/api\/engine\/professional\/([^/]+)\/view$/);
+  if (proView && req.method === 'GET') {
+    const html = renderProfessionalView(decodeURIComponent(proView[1]), { embed: searchParams.get('embed') === '1' });
+    if (!html) { json(res, 404, { error: 'Вариант не найден' }); return true; }
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+    res.end(html);
+    return true;
+  }
+
+  const proDecide = pathname.match(/^\/api\/engine\/professional\/([^/]+)\/decide$/);
+  if (proDecide && req.method === 'POST') {
+    const body = await readBody(req);
+    try { json(res, 200, { decision: decideProfessional(decodeURIComponent(proDecide[1]), { decision: body.decision, by: 'owner' }) }); }
+    catch (err) { json(res, 409, { error: err.message }); }
     return true;
   }
 

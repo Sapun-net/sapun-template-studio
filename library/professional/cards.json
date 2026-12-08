@@ -1,0 +1,30 @@
+{
+  "category": "cards",
+  "title": "Карточки услуг и продуктов",
+  "variants": [
+    {
+      "id": "cards-grid",
+      "title": "Сетка карточек 3 в ряд",
+      "source": {
+        "label": "Bootstrap · Album",
+        "url": "https://github.com/twbs/bootstrap/blob/v5.3.3/site/content/docs/5.3/examples/album/",
+        "file": "album/index.html",
+        "license": "MIT"
+      },
+      "notes": "Карточки с изображением, заголовком, описанием и нижней строкой действий. Одинаковая анатомия у всех карточек.",
+      "html": "<div class=\"container py-5\">\n  <div class=\"d-flex justify-content-between align-items-end mb-4\">\n    <h2 class=\"h1 fw-semibold mb-0\">Готовые инструменты</h2>\n    <a href=\"#\" class=\"link-secondary small\">Все услуги</a>\n  </div>\n  <div class=\"row row-cols-1 row-cols-sm-2 row-cols-md-3 g-3\">\n    <div class=\"col\"><div class=\"card h-100 shadow-sm\">\n        <div class=\"card-body\"><p class=\"text-uppercase text-secondary small fw-semibold mb-2\" style=\"letter-spacing:.06em\">Заявки</p>\n        <h3 class=\"h5 card-title\">Обработка входящих</h3>\n        <p class=\"card-text text-secondary\">Сообщение превращается в заявку с деталями и следующим шагом.</p></div>\n        <div class=\"card-footer bg-transparent d-flex justify-content-between align-items-center\"><small class=\"text-secondary\">5–10 дней</small><a href=\"#\" class=\"link-dark small\">Подробнее</a></div>\n      </div></div>\n    <div class=\"col\"><div class=\"card h-100 shadow-sm\">\n        <div class=\"card-body\"><p class=\"text-uppercase text-secondary small fw-semibold mb-2\" style=\"letter-spacing:.06em\">Документы</p>\n        <h3 class=\"h5 card-title\">Счета и КП</h3>\n        <p class=\"card-text text-secondary\">Черновик документа собирается из данных заявки.</p></div>\n        <div class=\"card-footer bg-transparent d-flex justify-content-between align-items-center\"><small class=\"text-secondary\">1–2 недели</small><a href=\"#\" class=\"link-dark small\">Подробнее</a></div>\n      </div></div>\n    <div class=\"col\"><div class=\"card h-100 shadow-sm\">\n        <div class=\"card-body\"><p class=\"text-uppercase text-secondary small fw-semibold mb-2\" style=\"letter-spacing:.06em\">Сайт</p>\n        <h3 class=\"h5 card-title\">Сайт с обработкой заявок</h3>\n        <p class=\"card-text text-secondary\">Страницы и формы связаны с рабочей цепочкой.</p></div>\n        <div class=\"card-footer bg-transparent d-flex justify-content-between align-items-center\"><small class=\"text-secondary\">3–4 недели</small><a href=\"#\" class=\"link-dark small\">Подробнее</a></div>\n      </div></div>\n  </div>\n</div>"
+    },
+    {
+      "id": "cards-list",
+      "title": "Список карточек строками",
+      "source": {
+        "label": "Bootstrap · List groups",
+        "url": "https://getbootstrap.com/docs/5.3/components/list-group/",
+        "file": "docs/components/list-group",
+        "license": "MIT"
+      },
+      "notes": "Строки вместо плитки: заголовок слева, описание справа, разделители. Для длинных описаний и прайс-подобных списков.",
+      "html": "<div class=\"container py-5\">\n  <h2 class=\"h1 fw-semibold mb-4\">Выберите часть работы</h2>\n  <div class=\"list-group list-group-flush border-top\">\n    <div class=\"list-group-item py-4 px-0\">\n      <div class=\"row g-3\">\n        <div class=\"col-md-4\"><h3 class=\"h5 mb-0\">Обработка входящих</h3></div>\n        <div class=\"col-md-8\"><p class=\"text-secondary mb-1\">Сообщение клиента превращается в структурированную заявку: детали, следующий шаг и ответственный.</p><small class=\"text-secondary\">5–10 дней · от 1 200 ₾</small></div>\n      </div>\n    </div>\n    <div class=\"list-group-item py-4 px-0\">\n      <div class=\"row g-3\">\n        <div class=\"col-md-4\"><h3 class=\"h5 mb-0\">Счета и КП</h3></div>\n        <div class=\"col-md-8\"><p class=\"text-secondary mb-1\">Черновик документа собирается из данных заявки, менеджер проверяет и отправляет.</p><small class=\"text-secondary\">1–2 недели · от 1 800 ₾</small></div>\n      </div>\n    </div>\n    <div class=\"list-group-item py-4 px-0\">\n      <div class=\"row g-3\">\n        <div class=\"col-md-4\"><h3 class=\"h5 mb-0\">Сайт с обработкой заявок</h3></div>\n        <div class=\"col-md-8\"><p class=\"text-secondary mb-1\">Страницы, формы и рабочая цепочка в одном контуре.</p><small class=\"text-secondary\">3–4 недели · от 4 500 ₾</small></div>\n      </div>\n    </div>\n  </div>\n</div>"
+    }
+  ]
+}

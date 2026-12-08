@@ -1,0 +1,30 @@
+{
+  "category": "cta",
+  "title": "Формы и призывы к действию",
+  "variants": [
+    {
+      "id": "cta-band",
+      "title": "Тёмная полоса призыва",
+      "source": {
+        "label": "Bootstrap · Headers",
+        "url": "https://github.com/twbs/bootstrap/blob/v5.3.3/site/content/docs/5.3/examples/headers/",
+        "file": "headers/index.html",
+        "license": "MIT"
+      },
+      "notes": "Контрастная полоса с заголовком, коротким пояснением и одним действием. Закрывает страницу.",
+      "html": "<div class=\"bg-dark text-white\">\n  <div class=\"container py-5\">\n    <div class=\"row align-items-center g-4\">\n      <div class=\"col-lg-8\">\n        <p class=\"text-uppercase small fw-semibold mb-2\" style=\"letter-spacing:.08em;opacity:.6\">Следующий шаг</p>\n        <h2 class=\"display-6 fw-semibold mb-2\">Расскажите о задаче — вернёмся с планом.</h2>\n        <p class=\"mb-0\" style=\"opacity:.7\">Достаточно одного сообщения: что происходит сейчас и где теряется время.</p>\n      </div>\n      <div class=\"col-lg-4 text-lg-end\">\n        <a href=\"#\" class=\"btn btn-light btn-lg px-4\">Рассказать о задаче</a>\n      </div>\n    </div>\n  </div>\n</div>"
+    },
+    {
+      "id": "cta-form",
+      "title": "Форма призыва в карточке",
+      "source": {
+        "label": "Bootstrap · Checkout",
+        "url": "https://github.com/twbs/bootstrap/blob/v5.3.3/site/content/docs/5.3/examples/checkout/",
+        "file": "checkout/index.html",
+        "license": "MIT"
+      },
+      "notes": "Полоса с формой: текст слева, поля и кнопка справа. Сразу собирает контакт.",
+      "html": "<div class=\"container py-5\">\n  <div class=\"row g-4 align-items-center border rounded-4 p-4 p-lg-5 bg-body-tertiary\">\n    <div class=\"col-lg-6\">\n      <h2 class=\"display-6 fw-semibold mb-2\">Обсудим вашу задачу</h2>\n      <p class=\"text-secondary mb-0\">Оставьте почту — вернёмся с вопросами и планом первого шага.</p>\n    </div>\n    <div class=\"col-lg-6\">\n      <form class=\"row g-2\">\n        <div class=\"col-12\"><label class=\"form-label small\" for=\"ctaEmail\">Почта</label><input class=\"form-control\" id=\"ctaEmail\" type=\"email\" placeholder=\"you@company.com\"></div>\n        <div class=\"col-12\"><label class=\"form-label small\" for=\"ctaTask\">Задача</label><input class=\"form-control\" id=\"ctaTask\" type=\"text\" placeholder=\"Например, обработка заявок с сайта\"></div>\n        <div class=\"col-12 d-grid\"><button class=\"btn btn-dark\" type=\"button\">Отправить</button></div>\n      </form>\n    </div>\n  </div>\n</div>"
+    }
+  ]
+}

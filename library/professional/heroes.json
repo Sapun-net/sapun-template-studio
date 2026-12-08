@@ -1,0 +1,30 @@
+{
+  "category": "heroes",
+  "title": "Первые экраны",
+  "variants": [
+    {
+      "id": "hero-split",
+      "title": "Заголовок слева, визуальный блок справа",
+      "source": {
+        "label": "Bootstrap · Heroes",
+        "url": "https://github.com/twbs/bootstrap/blob/v5.3.3/site/content/docs/5.3/examples/heroes/",
+        "file": "heroes/index.html",
+        "license": "MIT"
+      },
+      "notes": "Двухколоночный первый экран: надзаголовок, H1, лид, два действия и визуальный блок. Заголовок ограничен по ширине, лид короче.",
+      "html": "<div class=\"container col-xxl-8 px-4 py-5\">\n  <div class=\"row flex-lg-row-reverse align-items-center g-5 py-5\">\n    <div class=\"col-10 col-sm-8 col-lg-6 mx-auto\">\n      <div class=\"ratio ratio-16x9 bg-body-tertiary border rounded-3 d-flex align-items-center justify-content-center \"><span class=\"text-secondary small\">визуальный блок 3:2</span></div>\n    </div>\n    <div class=\"col-lg-6\">\n      <p class=\"text-uppercase text-secondary fw-semibold small mb-3\" style=\"letter-spacing:.08em\">Услуги</p>\n      <h1 class=\"display-5 fw-semibold lh-1 mb-3\">Автоматизируем заявки, КП и работу с клиентами.</h1>\n      <p class=\"lead mb-4\">Каждая услуга начинается с реального процесса, повторяющейся задачи и понятной границы: что делает система, а что остаётся за человеком.</p>\n      <div class=\"d-grid gap-2 d-md-flex justify-content-md-start\">\n        <a href=\"#\" class=\"btn btn-dark btn-lg px-4\">Рассказать о задаче</a>\n        <a href=\"#\" class=\"btn btn-outline-secondary btn-lg px-4\">Посмотреть ситуации</a>\n      </div>\n    </div>\n  </div>\n</div>"
+    },
+    {
+      "id": "hero-centered",
+      "title": "Центрированный первый экран",
+      "source": {
+        "label": "Bootstrap · Heroes",
+        "url": "https://github.com/twbs/bootstrap/blob/v5.3.3/site/content/docs/5.3/examples/heroes/",
+        "file": "heroes/index.html",
+        "license": "MIT"
+      },
+      "notes": "Один смысловой центр: бейдж, крупный заголовок, лид по центру и действия. Подходит, когда визуального материала нет.",
+      "html": "<div class=\"container col-xxl-8 px-4 py-5 text-center\">\n  <div class=\"py-5\">\n    <span class=\"badge rounded-pill text-bg-light border mb-3\">SAPUN · автоматизация</span>\n    <h1 class=\"display-4 fw-semibold lh-1 mb-3 mx-auto\" style=\"max-width:18ch\">Порядок вместо ручной работы</h1>\n    <p class=\"lead text-secondary mx-auto mb-4\" style=\"max-width:62ch\">Заявки, коммерческие предложения и напоминания в одной цепочке. Черновик готовит система, решение принимает человек.</p>\n    <div class=\"d-flex gap-2 justify-content-center flex-wrap\">\n      <a href=\"#\" class=\"btn btn-dark btn-lg px-4\">Обсудить задачу</a>\n      <a href=\"#\" class=\"btn btn-outline-secondary btn-lg px-4\">Как это работает</a>\n    </div>\n  </div>\n</div>"
+    }
+  ]
+}

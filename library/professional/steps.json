@@ -1,0 +1,30 @@
+{
+  "category": "steps",
+  "title": "Рабочие сценарии и этапы",
+  "variants": [
+    {
+      "id": "steps-timeline",
+      "title": "Вертикальные этапы с номерами",
+      "source": {
+        "label": "Bootstrap · Progress/List",
+        "url": "https://getbootstrap.com/docs/5.3/components/progress/",
+        "file": "docs/components/list-group",
+        "license": "MIT"
+      },
+      "notes": "Нумерованные этапы в столбик с заголовком, описанием и сроком. Читается сверху вниз, подходит для процесса из 3–5 шагов.",
+      "html": "<div class=\"container py-5\">\n  <div class=\"row g-5\">\n    <div class=\"col-lg-4\">\n      <h2 class=\"display-6 fw-semibold mb-2\">Три этапа</h2>\n      <p class=\"text-secondary mb-0\">Как проходит работа от первого сообщения до запуска.</p>\n    </div>\n    <div class=\"col-lg-7 offset-lg-1\">\n      <div class=\"d-flex gap-3 pb-4 border-bottom mb-4\">\n        <div class=\"badge text-bg-dark rounded-circle d-flex align-items-center justify-content-center flex-shrink-0\" style=\"width:2.25rem;height:2.25rem\">1</div>\n        <div><h3 class=\"h5 mb-1\">Разбор процесса</h3><p class=\"text-secondary mb-1\">Смотрим, как заявка проходит сейчас, и находим повторяющиеся шаги.</p><small class=\"text-secondary\">1–2 встречи</small></div>\n      </div> <div class=\"d-flex gap-3 pb-4 border-bottom mb-4\">\n        <div class=\"badge text-bg-dark rounded-circle d-flex align-items-center justify-content-center flex-shrink-0\" style=\"width:2.25rem;height:2.25rem\">2</div>\n        <div><h3 class=\"h5 mb-1\">Прототип цепочки</h3><p class=\"text-secondary mb-1\">Собираем рабочую схему на реальных данных и проверяем на одном сценарии.</p><small class=\"text-secondary\">3–5 дней</small></div>\n      </div> <div class=\"d-flex gap-3\">\n        <div class=\"badge text-bg-dark rounded-circle d-flex align-items-center justify-content-center flex-shrink-0\" style=\"width:2.25rem;height:2.25rem\">3</div>\n        <div><h3 class=\"h5 mb-1\">Запуск и передача</h3><p class=\"text-secondary mb-1\">Команда работает в новой цепочке, мы остаёмся на связи.</p><small class=\"text-secondary\">1 неделя</small></div>\n      </div>\n    </div>\n  </div>\n</div>"
+    },
+    {
+      "id": "steps-cards",
+      "title": "Этапы карточками в ряд",
+      "source": {
+        "label": "Bootstrap · Features",
+        "url": "https://github.com/twbs/bootstrap/blob/v5.3.3/site/content/docs/5.3/examples/features/",
+        "file": "features/index.html",
+        "license": "MIT"
+      },
+      "notes": "Три равные карточки с номером, заголовком и описанием. Горизонтальный ритм, хорошо для коротких шагов.",
+      "html": "<div class=\"container py-5\">\n  <h2 class=\"display-6 fw-semibold mb-4\">Как проходит работа</h2>\n  <div class=\"row row-cols-1 row-cols-md-3 g-4\">\n    <div class=\"col\"><div class=\"card h-100 border-0 bg-body-tertiary\"><div class=\"card-body p-4\">\n      <div class=\"text-secondary small fw-semibold mb-3\">01</div>\n      <h3 class=\"h5\">Разбор</h3><p class=\"text-secondary mb-0\">Описываем процесс и находим, где теряется время.</p>\n    </div></div></div>\n    <div class=\"col\"><div class=\"card h-100 border-0 bg-body-tertiary\"><div class=\"card-body p-4\">\n      <div class=\"text-secondary small fw-semibold mb-3\">02</div>\n      <h3 class=\"h5\">Прототип</h3><p class=\"text-secondary mb-0\">Проверяем цепочку на одном реальном сценарии.</p>\n    </div></div></div>\n    <div class=\"col\"><div class=\"card h-100 border-0 bg-body-tertiary\"><div class=\"card-body p-4\">\n      <div class=\"text-secondary small fw-semibold mb-3\">03</div>\n      <h3 class=\"h5\">Запуск</h3><p class=\"text-secondary mb-0\">Передаём команде и сопровождаем первый месяц.</p>\n    </div></div></div>\n  </div>\n</div>"
+    }
+  ]
+}

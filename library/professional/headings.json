@@ -1,0 +1,30 @@
+{
+  "category": "headings",
+  "title": "Заголовки и поясняющие тексты",
+  "variants": [
+    {
+      "id": "heading-center",
+      "title": "Надзаголовок, заголовок и лид по центру",
+      "source": {
+        "label": "Bootstrap · Headers",
+        "url": "https://github.com/twbs/bootstrap/blob/v5.3.3/site/content/docs/5.3/examples/headers/",
+        "file": "headers/index.html",
+        "license": "MIT"
+      },
+      "notes": "Классическая шапка раздела: короткий надзаголовок, заголовок в две-три строки, пояснение уже заголовка.",
+      "html": "<div class=\"container py-5 text-center\">\n  <p class=\"text-uppercase text-secondary fw-semibold small mb-2\" style=\"letter-spacing:.08em\">Как мы работаем</p>\n  <h2 class=\"display-6 fw-semibold lh-sm mx-auto mb-3\" style=\"max-width:22ch\">Три этапа вместо длинной инструкции</h2>\n  <p class=\"lead text-secondary mx-auto mb-0\" style=\"max-width:58ch\">Сначала разбираем процесс, затем показываем, где теряется время, и только потом предлагаем автоматизацию.</p>\n</div>"
+    },
+    {
+      "id": "heading-aside",
+      "title": "Заголовок слева, пояснение справа",
+      "source": {
+        "label": "Bootstrap · Headers",
+        "url": "https://github.com/twbs/bootstrap/blob/v5.3.3/site/content/docs/5.3/examples/headers/",
+        "file": "headers/index.html",
+        "license": "MIT"
+      },
+      "notes": "Редакционная шапка: заголовок занимает левую колонку, пояснение — правую. Держит широкий контейнер без растянутой строки.",
+      "html": "<div class=\"container py-5\">\n  <div class=\"row g-4 align-items-start\">\n    <div class=\"col-lg-5\">\n      <p class=\"text-uppercase text-secondary fw-semibold small mb-2\" style=\"letter-spacing:.08em\">Услуги</p>\n      <h2 class=\"display-6 fw-semibold lh-sm mb-0\">Начните с задачи, а не с технологии.</h2>\n    </div>\n    <div class=\"col-lg-6 offset-lg-1\">\n      <p class=\"lead text-secondary mb-0\">Найдите задачу, которая отнимает время сейчас. Для каждой услуги показаны рабочая цепочка, практический результат и решения, которые остаются за человеком.</p>\n    </div>\n  </div>\n</div>"
+    }
+  ]
+}

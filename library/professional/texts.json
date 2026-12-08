@@ -1,0 +1,30 @@
+{
+  "category": "texts",
+  "title": "Текстовые секции",
+  "variants": [
+    {
+      "id": "text-measure",
+      "title": "Текстовый блок одной меры",
+      "source": {
+        "label": "Bootstrap · Typography",
+        "url": "https://getbootstrap.com/docs/5.3/content/typography/",
+        "file": "docs/content/typography",
+        "license": "MIT"
+      },
+      "notes": "Одна колонка чтения: лид, абзацы, список. Ширина ограничена содержанием, а не контейнером.",
+      "html": "<div class=\"container py-5\">\n  <div class=\"row\">\n    <div class=\"col-lg-7\">\n      <h2 class=\"h1 fw-semibold mb-3\">Что меняется в работе</h2>\n      <p class=\"lead text-secondary\">Автоматизация начинается не с инструмента, а с описания процесса: кто получает запрос, что делает дальше и где теряется время.</p>\n      <p class=\"text-secondary\">Мы разбираем одну повторяющуюся задачу и показываем, какую её часть можно передать системе. Остальное остаётся у команды — вместе с решением и ответственностью.</p>\n      <ul class=\"text-secondary\">\n        <li>Один вход для заявок из разных каналов.</li>\n        <li>Черновик документа собирается из данных заявки.</li>\n        <li>Напоминания о следующем шаге вместо ручного контроля.</li>\n      </ul>\n    </div>\n  </div>\n</div>"
+    },
+    {
+      "id": "text-columns",
+      "title": "Текст в две колонки",
+      "source": {
+        "label": "Bootstrap · Grid",
+        "url": "https://getbootstrap.com/docs/5.3/layout/grid/",
+        "file": "docs/layout/grid",
+        "license": "MIT"
+      },
+      "notes": "Две колонки для длинного пояснения: лид на всю ширину, затем два потока текста. Экономит высоту раздела.",
+      "html": "<div class=\"container py-5\">\n  <div class=\"row g-4\">\n    <div class=\"col-lg-9\">\n      <h2 class=\"h1 fw-semibold mb-3\">Как проходит разбор процесса</h2>\n      <p class=\"lead text-secondary mb-0\">Мы смотрим на реальную работу, а не на схему из презентации: кто отвечает, что записывает и где повторяет одно и то же.</p>\n    </div>\n  </div>\n  <div class=\"row g-4 mt-1\">\n    <div class=\"col-md-6\">\n      <h3 class=\"h5 fw-semibold\">Что смотрим</h3>\n      <p class=\"text-secondary mb-0\">Каналы обращений, момент передачи задачи, хранение данных клиента и подготовку документов. Всё, что повторяется больше двух раз в неделю.</p>\n    </div>\n    <div class=\"col-md-6\">\n      <h3 class=\"h5 fw-semibold\">Что получаете</h3>\n      <p class=\"text-secondary mb-0\">Список шагов, которые можно автоматизировать, оценку эффекта и понятный следующий шаг. Без внедрения «на всякий случай».</p>\n    </div>\n  </div>\n</div>"
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "category": "nav-footer",
+  "title": "Навигация и футеры",
+  "variants": [
+    {
+      "id": "nav-simple",
+      "title": "Навигация: бренд, ссылки, действие",
+      "source": {
+        "label": "Bootstrap · Navbars",
+        "url": "https://github.com/twbs/bootstrap/blob/v5.3.3/site/content/docs/5.3/examples/navbars/",
+        "file": "navbars/index.html",
+        "license": "MIT"
+      },
+      "notes": "Одна строка: бренд, 4 ссылки, кнопка действия. Липкая, с границей снизу.",
+      "html": "<nav class=\"navbar navbar-expand-lg border-bottom bg-body\">\n  <div class=\"container\">\n    <a class=\"navbar-brand fw-semibold\" href=\"#\">SAPUN</a>\n    <button class=\"navbar-toggler\" type=\"button\" data-bs-toggle=\"collapse\" data-bs-target=\"#navMain\"><span class=\"navbar-toggler-icon\"></span></button>\n    <div class=\"collapse navbar-collapse\" id=\"navMain\">\n      <ul class=\"navbar-nav me-auto mb-2 mb-lg-0\">\n        <li class=\"nav-item\"><a class=\"nav-link active\" href=\"#\">Услуги</a></li>\n        <li class=\"nav-item\"><a class=\"nav-link\" href=\"#\">Продукты</a></li>\n        <li class=\"nav-item\"><a class=\"nav-link\" href=\"#\">Процесс</a></li>\n        <li class=\"nav-item\"><a class=\"nav-link\" href=\"#\">О нас</a></li>\n      </ul>\n      <a href=\"#\" class=\"btn btn-dark btn-sm px-3\">Обсудить задачу</a>\n    </div>\n  </div>\n</nav>"
+    },
+    {
+      "id": "footer-columns",
+      "title": "Футер: колонки и правовая строка",
+      "source": {
+        "label": "Bootstrap · Footers",
+        "url": "https://github.com/twbs/bootstrap/blob/v5.3.3/site/content/docs/5.3/examples/footers/",
+        "file": "footers/index.html",
+        "license": "MIT"
+      },
+      "notes": "Четыре колонки ссылок, бренд и описание слева, правовая строка внизу с разделителем.",
+      "html": "<footer class=\"bg-body-tertiary border-top\">\n  <div class=\"container py-5\">\n    <div class=\"row g-4\">\n      <div class=\"col-lg-4\">\n        <div class=\"fw-semibold mb-2\">SAPUN</div>\n        <p class=\"text-secondary small mb-0\">Автоматизация заявок, документов и сайтов для небольших команд.</p>\n      </div>\n      <div class=\"col-6 col-lg-2\"><h3 class=\"h6 text-uppercase text-secondary small mb-2\">Услуги</h3>\n        <ul class=\"list-unstyled small mb-0\"><li class=\"mb-1\"><a class=\"link-secondary\" href=\"#\">Заявки</a></li><li class=\"mb-1\"><a class=\"link-secondary\" href=\"#\">Документы</a></li><li><a class=\"link-secondary\" href=\"#\">Сайты</a></li></ul></div>\n      <div class=\"col-6 col-lg-2\"><h3 class=\"h6 text-uppercase text-secondary small mb-2\">Компания</h3>\n        <ul class=\"list-unstyled small mb-0\"><li class=\"mb-1\"><a class=\"link-secondary\" href=\"#\">О нас</a></li><li class=\"mb-1\"><a class=\"link-secondary\" href=\"#\">Процесс</a></li><li><a class=\"link-secondary\" href=\"#\">Контакты</a></li></ul></div>\n      <div class=\"col-6 col-lg-2\"><h3 class=\"h6 text-uppercase text-secondary small mb-2\">Документы</h3>\n        <ul class=\"list-unstyled small mb-0\"><li class=\"mb-1\"><a class=\"link-secondary\" href=\"#\">Конфиденциальность</a></li><li><a class=\"link-secondary\" href=\"#\">Условия</a></li></ul></div>\n      <div class=\"col-6 col-lg-2\"><h3 class=\"h6 text-uppercase text-secondary small mb-2\">Связь</h3>\n        <ul class=\"list-unstyled small mb-0\"><li class=\"mb-1\"><a class=\"link-secondary\" href=\"#\">hello@sapun.net</a></li><li><a class=\"link-secondary\" href=\"#\">Telegram</a></li></ul></div>\n    </div>\n    <hr class=\"my-4\">\n    <div class=\"d-flex flex-wrap justify-content-between gap-2 small text-secondary\"><span>© 2026 SAPUN</span><span>Грузия · ЕС · США</span></div>\n  </div>\n</footer>"
+    }
+  ]
+}

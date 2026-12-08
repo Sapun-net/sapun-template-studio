@@ -272,16 +272,156 @@ export function createEngine(ui) {
 
   /* ---------------- library ---------------- */
 
+
+  /* ---------------- professional gallery ---------------- */
+
+  function proStatusBadge(decision) {
+    if (decision === 'approved') return '<span class="pro-badge is-approved">утверждено</span>';
+    if (decision === 'rejected') return '<span class="pro-badge is-rejected">отклонено</span>';
+    return '<span class="pro-badge">не рассмотрено</span>';
+  }
+
+  function proCard(v, catTitle) {
+    const shot = v.shotDesktop || v.shotMobile;
+    return `<article class="pro-card" data-cat="${esc(v.category || '')}" data-id="${esc(v.id)}">
+      <a class="pro-shot" href="/api/engine/professional/${esc(v.id)}/view" target="_blank" rel="noopener" title="Открыть в полном размере">
+        ${shot ? `<img src="${esc(shot)}" alt="${esc(v.title)}" loading="lazy">` : '<div class="pro-shot-empty">снимок ещё не снят</div>'}
+      </a>
+      <div class="pro-body">
+        <div class="pro-top"><span class="pro-cat">${esc(catTitle)}</span>${proStatusBadge(v.decision)}</div>
+        <h4 class="pro-title">${esc(v.title)}</h4>
+        <p class="pro-notes">${esc(v.notes || '')}</p>
+        <a class="pro-src" href="${esc(v.source?.url || '#')}" target="_blank" rel="noopener">${esc(v.source?.label || 'источник')} · ${esc(v.source?.license || '')} ↗</a>
+        <div class="pro-actions">
+          <button class="btn btn-ghost btn-sm" data-open>Открыть</button>
+          <button class="btn btn-ghost btn-sm" data-cmp>Сравнить</button>
+          <button class="btn btn-sm" data-approve>Утвердить</button>
+          <button class="btn btn-ghost btn-sm" data-reject>Отклонить</button>
+        </div>
+      </div>
+    </article>`;
+  }
+
+  function proGallery(pro) {
+    const cats = pro.categories || [];
+    const total = cats.reduce((n, c) => n + c.variants.length, 0);
+    const chips = [`<button class="chip is-active" data-cat="all">Все · ${total}</button>`]
+      .concat(cats.map((c) => `<button class="chip" data-cat="${esc(c.category)}">${esc(c.title)} · ${c.variants.length}</button>`)).join('');
+    const cards = cats.map((c) => c.variants.map((v) => proCard({ ...v, category: c.category }, c.title)).join('')).join('');
+    const sources = (pro.sources || []).map((s) => `<li><a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.label)}</a> · ${esc(s.license)}${s.category ? ` · ${esc(s.category)}` : ''}</li>`).join('');
+    return `<section class="panel" id="pro-gallery">
+      <div class="row-between" style="padding:16px 18px;border-bottom:1px solid var(--line)">
+        <div>
+          <div class="kicker muted">Профессиональные композиции · открытый исходный код</div>
+          <h3 style="margin:6px 0 0;font-size:20px">Библиотека дизайна</h3>
+          <p class="pro-lede">Реальные решения из открытых источников: показан рабочий код и браузерные снимки. Утверждает только владелец — каждый вариант помечен до решения.</p>
+        </div>
+        <button class="btn btn-ghost btn-sm" id="pro-add-toggle">Добавить источник</button>
+      </div>
+      <div class="chip-row" id="pro-filters" style="padding:12px 18px;border-bottom:1px solid var(--line)">${chips}</div>
+      <form id="pro-add" class="pro-add" hidden>
+        <label>Адрес источника<input name="url" type="url" placeholder="https://…" required></label>
+        <label>Название<input name="label" type="text" placeholder="Например, Tailwind UI · Pricing" required></label>
+        <label>Лицензия<input name="license" type="text" placeholder="MIT / CC BY / платно"></label>
+        <label>Категория<select name="category">${cats.map((c) => `<option value="${esc(c.category)}">${esc(c.title)}</option>`).join('')}</select></label>
+        <label class="pro-add-note">Заметка<input name="note" type="text" placeholder="Что именно нравится"></label>
+        <div class="pro-add-actions"><button class="btn btn-sm" type="submit">Сохранить</button><span class="muted small" id="pro-add-msg"></span></div>
+      </form>
+      <div class="pro-grid" id="pro-grid">${cards || '<div class="empty-state"><h3>Библиотека пуста</h3></div>'}</div>
+      <div class="pro-compare" id="pro-compare" hidden>
+        <span id="pro-compare-count">Выбрано 0</span>
+        <button class="btn btn-sm" id="pro-compare-go">Сравнить выбранные</button>
+        <button class="btn btn-ghost btn-sm" id="pro-compare-reset">Сбросить</button>
+      </div>
+      <div class="pro-sources">
+        <div class="kicker muted">Источники</div>
+        <ul>${sources || '<li class="muted">Пока не добавлены</li>'}</ul>
+      </div>
+    </section>`;
+  }
+
+  function wirePro(project) {
+    S.proCompare = S.proCompare || [];
+    const grid = document.querySelector('#pro-grid');
+    if (!grid) return;
+
+    document.querySelectorAll('#pro-filters .chip').forEach((chip) => chip.addEventListener('click', () => {
+      document.querySelectorAll('#pro-filters .chip').forEach((c) => c.classList.toggle('is-active', c === chip));
+      const cat = chip.dataset.cat;
+      grid.querySelectorAll('.pro-card').forEach((card) => {
+        card.style.display = cat === 'all' || card.dataset.cat === cat ? '' : 'none';
+      });
+    }));
+
+    document.querySelector('#pro-add-toggle')?.addEventListener('click', () => {
+      const form = document.querySelector('#pro-add');
+      form.hidden = !form.hidden;
+    });
+
+    document.querySelector('#pro-add')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const form = e.currentTarget;
+      const fd = new FormData(form);
+      const msg = form.querySelector('#pro-add-msg');
+      msg.textContent = 'сохраняю…';
+      try {
+        await api('/api/engine/professional/sources', { method: 'POST', body: Object.fromEntries(fd.entries()) });
+        toast('Источник добавлен');
+        renderLibrary(project);
+      } catch (err) { msg.textContent = err.message; }
+    });
+
+    const syncCompare = () => {
+      const bar = document.querySelector('#pro-compare');
+      const n = S.proCompare.length;
+      bar.hidden = n === 0;
+      bar.querySelector('#pro-compare-count').textContent = `Выбрано ${n} из 2`;
+      grid.querySelectorAll('.pro-card').forEach((c) => c.classList.toggle('is-compared', S.proCompare.includes(c.dataset.id)));
+    };
+
+    grid.querySelectorAll('.pro-card').forEach((card) => {
+      const id = card.dataset.id;
+      card.querySelector('[data-open]').addEventListener('click', () => window.open(`/api/engine/professional/${encodeURIComponent(id)}/view`, '_blank'));
+      card.querySelector('[data-cmp]').addEventListener('click', () => {
+        const i = S.proCompare.indexOf(id);
+        if (i >= 0) S.proCompare.splice(i, 1);
+        else if (S.proCompare.length < 2) S.proCompare.push(id);
+        else S.proCompare = [S.proCompare[1], id];
+        syncCompare();
+      });
+      card.querySelector('[data-approve]').addEventListener('click', async () => {
+        if (!confirm('Утвердить этот вариант? Решение фиксируется за владельцем.')) return;
+        try { await api(`/api/engine/professional/${encodeURIComponent(id)}/decide`, { method: 'POST', body: { decision: 'approved' } }); toast('Вариант утверждён'); renderLibrary(project); }
+        catch (err) { toast(err.message, true); }
+      });
+      card.querySelector('[data-reject]').addEventListener('click', async () => {
+        try { await api(`/api/engine/professional/${encodeURIComponent(id)}/decide`, { method: 'POST', body: { decision: 'rejected' } }); toast('Вариант отклонён'); renderLibrary(project); }
+        catch (err) { toast(err.message, true); }
+      });
+    });
+
+    document.querySelector('#pro-compare-go')?.addEventListener('click', () => {
+      if (S.proCompare.length !== 2) { toast('Выберите два варианта', true); return; }
+      window.open(`/api/engine/professional/compare?a=${encodeURIComponent(S.proCompare[0])}&b=${encodeURIComponent(S.proCompare[1])}`, '_blank');
+    });
+    document.querySelector('#pro-compare-reset')?.addEventListener('click', () => { S.proCompare = []; syncCompare(); });
+    syncCompare();
+  }
+
   async function renderLibrary(project) {
     setMain('<div class="job-line"><span class="spinner-sm"></span> библиотека…</div>');
     let data;
     try { data = await api('/api/engine/library?brand=sapun'); }
     catch (err) { setMain(`<div class="empty-state"><h3>Библиотека недоступна</h3><p>${esc(err.message)}</p></div>`); return; }
     S.lib = data;
+    let pro = { categories: [], sources: [] };
+    try { pro = await api('/api/engine/professional'); } catch { /* gallery is optional */ }
+    S.pro = pro;
 
     setShell(project, 'library', `
-      <div class="row-between" style="margin-bottom:12px">
-        <div class="kicker muted">Design Library · ${esc(data.brand.name)}. Каждый компонент объявляет геометрическую ёмкость; утверждение фиксирует хеши файлов.</div>
+      ${proGallery(pro)}
+      <div class="row-between" style="margin:28px 0 12px">
+        <div class="kicker muted">Компоненты SAPUN · ёмкость и хеши. Демонстрационные, не утверждены владельцем.</div>
         <button class="btn btn-ghost btn-sm" id="verify-lib">Проверить хеши</button>
       </div>
       <div id="verify-result"></div>
@@ -289,6 +429,7 @@ export function createEngine(ui) {
       <div class="card-grid">${data.items.map(libCard).join('')}</div>
       <div id="lib-preview" style="margin-top:20px"></div>
     `);
+    wirePro(project);
 
     document.querySelector('#approve-shared')?.addEventListener('click', async () => {
       if (!confirm('Зафиксировать текущие общие токены и базовые стили как утверждённые? Любое последующее изменение потребует нового утверждения.')) return;
