@@ -1,22 +1,3 @@
 {
-  "items": [
-    {
-      "id": "discovered-sb-shop-item",
-      "title": "shop-item",
-      "category": "discovered",
-      "source": "Start Bootstrap",
-      "license": "MIT",
-      "approvedAt": "2026-12-08T17:24:47.755Z",
-      "htmlHash": "a563fe3df8abc2c029016252a1a2db12228eba7f14abb7b5ee48a8a484c400ef"
-    },
-    {
-      "id": "discovered-quickcart",
-      "title": "QuickCart",
-      "category": "discovered",
-      "source": "GreatStackDev/QuickCart",
-      "license": "MIT",
-      "approvedAt": "2026-12-08T17:25:29.526Z",
-      "htmlHash": "9713c7934fcd5d7c75d9a497e0c03979340447a237c9871c4ac82a68f749149d"
-    }
-  ]
+  "items": []
 }
