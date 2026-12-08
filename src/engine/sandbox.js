@@ -48,9 +48,18 @@ function tryBind(port) {
   });
 }
 
+function dockerPublishedPorts() {
+  try {
+    const out = execFileSync(DOCKER, ['ps', '--format', '{{.Ports}}']).toString();
+    return new Set([...out.matchAll(/127\.0\.0\.1:(\d+)->/g)].map((m) => Number(m[1])));
+  } catch { return new Set(); }
+}
+
 async function freePort(start = 4310) {
+  // Docker держит опубликованный порт через свой прокси: bind-проверка его не видит.
+  const used = dockerPublishedPorts();
   let port = start;
-  while (!await tryBind(port)) port += 1;
+  while (used.has(port) || !await tryBind(port)) port += 1;
   return port;
 }
 
