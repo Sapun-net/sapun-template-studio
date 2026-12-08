@@ -92,7 +92,7 @@ steps = [
     "source": {"label": "Bootstrap · Progress/List", "url": "https://getbootstrap.com/docs/5.3/components/progress/", "file": "docs/components/list-group", "license": LIC},
     "notes": "Нумерованные этапы в столбик с заголовком, описанием и сроком. Читается сверху вниз, подходит для процесса из 3–5 шагов.",
     "html": """<div class="container py-5">
-  <div class="row g-5">
+  <div class="row g-4">
     <div class="col-lg-4">
       <h2 class="display-6 fw-semibold mb-2">Три этапа</h2>
       <p class="text-secondary mb-0">Как проходит работа от первого сообщения до запуска.</p>
@@ -148,7 +148,7 @@ faq = [
     "source": {"label": "Bootstrap · Accordion", "url": "https://getbootstrap.com/docs/5.3/components/accordion/", "file": "docs/components/accordion", "license": LIC},
     "notes": "Один открытый вопрос, остальные свёрнуты. Экономит высоту, но скрывает содержание — уместно для 6+ вопросов.",
     "html": """<div class="container py-5">
-  <div class="row g-5">
+  <div class="row g-4">
     <div class="col-lg-4">
       <h2 class="display-6 fw-semibold mb-2">Частые вопросы</h2>
       <p class="text-secondary mb-0">Если ответа нет — напишите, ответим в тот же день.</p>

@@ -143,7 +143,7 @@ media = [
     "source": {"label": "Bootstrap · Features", "url": f"{BS}/features/", "file": "features/index.html", "license": LIC},
     "notes": "Классический featurette: текст в левой колонке, изображение в правой, вертикальное выравнивание по центру.",
     "html": """<div class="container py-5">
-  <div class="row align-items-center g-5">
+  <div class="row align-items-center g-4">
     <div class="col-lg-6">
       <p class="text-uppercase text-secondary fw-semibold small mb-2" style="letter-spacing:.08em">Рабочая цепочка</p>
       <h2 class="h1 fw-semibold mb-3">Сначала — понятная цепочка</h2>
@@ -159,7 +159,7 @@ media = [
     "source": {"label": "Bootstrap · Features", "url": f"{BS}/features/", "file": "features/index.html", "license": LIC},
     "notes": "Тот же блок зеркально. Чередование сторон держит ритм, когда медиа-блоков несколько подряд.",
     "html": """<div class="container py-5">
-  <div class="row align-items-center g-5">
+  <div class="row align-items-center g-4">
     <div class="col-lg-6 order-lg-1">__PHOTO__</div>
     <div class="col-lg-6 order-lg-2">
       <h2 class="h1 fw-semibold mb-3">Черновик готовит система</h2>

@@ -12,7 +12,7 @@
         "license": "MIT"
       },
       "notes": "Классический featurette: текст в левой колонке, изображение в правой, вертикальное выравнивание по центру.",
-      "html": "<div class=\"container py-5\">\n  <div class=\"row align-items-center g-5\">\n    <div class=\"col-lg-6\">\n      <p class=\"text-uppercase text-secondary fw-semibold small mb-2\" style=\"letter-spacing:.08em\">Рабочая цепочка</p>\n      <h2 class=\"h1 fw-semibold mb-3\">Сначала — понятная цепочка</h2>\n      <p class=\"text-secondary mb-0\">Разбираем один реальный процесс: как клиент обращается, что происходит дальше, где теряется время и что стоит автоматизировать первым.</p>\n    </div>\n    <div class=\"col-lg-6\"><div class=\"ratio ratio-16x9 bg-body-tertiary border rounded-3 d-flex align-items-center justify-content-center \"><span class=\"text-secondary small\">схема процесса</span></div></div>\n  </div>\n</div>"
+      "html": "<div class=\"container py-5\">\n  <div class=\"row align-items-center g-4\">\n    <div class=\"col-lg-6\">\n      <p class=\"text-uppercase text-secondary fw-semibold small mb-2\" style=\"letter-spacing:.08em\">Рабочая цепочка</p>\n      <h2 class=\"h1 fw-semibold mb-3\">Сначала — понятная цепочка</h2>\n      <p class=\"text-secondary mb-0\">Разбираем один реальный процесс: как клиент обращается, что происходит дальше, где теряется время и что стоит автоматизировать первым.</p>\n    </div>\n    <div class=\"col-lg-6\"><div class=\"ratio ratio-16x9 bg-body-tertiary border rounded-3 d-flex align-items-center justify-content-center \"><span class=\"text-secondary small\">схема процесса</span></div></div>\n  </div>\n</div>"
     },
     {
       "id": "media-left",
@@ -24,7 +24,7 @@
         "license": "MIT"
       },
       "notes": "Тот же блок зеркально. Чередование сторон держит ритм, когда медиа-блоков несколько подряд.",
-      "html": "<div class=\"container py-5\">\n  <div class=\"row align-items-center g-5\">\n    <div class=\"col-lg-6 order-lg-1\"><div class=\"ratio ratio-16x9 bg-body-tertiary border rounded-3 d-flex align-items-center justify-content-center \"><span class=\"text-secondary small\">интерфейс</span></div></div>\n    <div class=\"col-lg-6 order-lg-2\">\n      <h2 class=\"h1 fw-semibold mb-3\">Черновик готовит система</h2>\n      <p class=\"text-secondary mb-0\">Данные из заявки превращаются в структуру документа. Менеджер проверяет, правит формулировки и отправляет — вместо копирования между окнами.</p>\n    </div>\n  </div>\n</div>"
+      "html": "<div class=\"container py-5\">\n  <div class=\"row align-items-center g-4\">\n    <div class=\"col-lg-6 order-lg-1\"><div class=\"ratio ratio-16x9 bg-body-tertiary border rounded-3 d-flex align-items-center justify-content-center \"><span class=\"text-secondary small\">интерфейс</span></div></div>\n    <div class=\"col-lg-6 order-lg-2\">\n      <h2 class=\"h1 fw-semibold mb-3\">Черновик готовит система</h2>\n      <p class=\"text-secondary mb-0\">Данные из заявки превращаются в структуру документа. Менеджер проверяет, правит формулировки и отправляет — вместо копирования между окнами.</p>\n    </div>\n  </div>\n</div>"
     }
   ]
 }
