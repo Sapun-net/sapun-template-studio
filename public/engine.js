@@ -21,31 +21,36 @@ export function createEngine(ui) {
 
   /* ---------------- jobs ---------------- */
 
-  async function pollJob(jobId, mount, onDone) {
-    let alive = true;
-    const tick = async () => {
-      if (!alive) return;
-      try {
-        const { job } = await api(`/api/engine/jobs/${jobId}`);
-        if (job.status === 'running') {
-          mount.innerHTML = `<div class="job-line"><span class="spinner-sm"></span> ${esc(job.kind)}: ${job.progress?.done || 0} / ${job.progress?.total || '…'}</div>`;
-          setTimeout(tick, 1500);
-          return;
+  function pollJob(jobId, mount, onDone) {
+    return new Promise((resolve) => {
+      let alive = true;
+      const tick = async () => {
+        if (!alive) return;
+        try {
+          const { job } = await api(`/api/engine/jobs/${jobId}`);
+          if (job.status === 'running') {
+            mount.innerHTML = `<div class="job-line"><span class="spinner-sm"></span> ${esc(job.kind)}: ${job.progress?.done || 0} / ${job.progress?.total || '…'}</div>`;
+            setTimeout(tick, 1500);
+            return;
+          }
+          alive = false;
+          if (job.status === 'error') {
+            mount.innerHTML = `<div class="notice notice-danger">${esc(job.error)}</div>`;
+            toast(job.error, true);
+            resolve(job);
+            return;
+          }
+          mount.innerHTML = '';
+          onDone(job.result);
+          resolve(job);
+        } catch (err) {
+          alive = false;
+          mount.innerHTML = `<div class="notice notice-danger">${esc(err.message)}</div>`;
+          resolve({ status: 'error', error: err.message });
         }
-        alive = false;
-        if (job.status === 'error') {
-          mount.innerHTML = `<div class="notice notice-danger">${esc(job.error)}</div>`;
-          toast(job.error, true);
-          return;
-        }
-        mount.innerHTML = '';
-        onDone(job.result);
-      } catch (err) {
-        mount.innerHTML = `<div class="notice notice-danger">${esc(err.message)}</div>`;
-      }
-    };
-    tick();
-    return () => { alive = false; };
+      };
+      tick();
+    });
   }
 
   /* ---------------- inspector ---------------- */
@@ -371,6 +376,47 @@ export function createEngine(ui) {
     });
   }
 
+  function wireDiscoveredActions(mount) {
+    mount.querySelectorAll('[data-disc-compose]').forEach((b) => b.addEventListener('click', () => openCompose(b.dataset.discCompose, b.dataset.title)));
+    mount.querySelectorAll('[data-disc-open]').forEach((b) => b.addEventListener('click', () => {
+      const url = b.dataset.app ? b.dataset.url : `${S.isolated || ''}/${encodeURIComponent(b.dataset.discOpen)}/index.html`;
+      window.open(url, '_blank');
+    }));
+  }
+
+  function researchResults(brief, job) {
+    const result = job?.result;
+    const head = (count) => `<div class="row-between" style="padding:14px 18px 0">
+        <div class="kicker muted">Результаты текущего запроса · ${esc(brief.length > 120 ? `${brief.slice(0, 117)}…` : brief)}</div>
+        <span class="muted small">${count} шт.</span>
+      </div>`;
+    if (job?.status === 'error' || !result) {
+      return `${head(0)}<div style="padding:14px 18px"><div class="notice notice-danger">Поиск не завершён: ${esc(job?.error || 'нет результата')}</div></div>`;
+    }
+    const imported = Array.isArray(result.imported) ? result.imported : [];
+    const ok = imported.filter((i) => i && !i.error);
+    const failed = imported.filter((i) => i && i.error);
+    const picks = Array.isArray(result.picks) ? result.picks : [];
+    if (!picks.length) {
+      return `${head(0)}<div style="padding:14px 18px"><div class="notice">По этому запросу подходящих дизайнов не найдено. Проверено ${esc(String(result.poolSize ?? 0))} кандидатов в источниках. Уточните задачу или добавьте источник в библиотеку.</div></div>`;
+    }
+    if (!ok.length) {
+      const reasons = failed.map((i) => `${i.title || i.name || i.id}: ${i.error}`).join('; ');
+      return `${head(0)}<div style="padding:14px 18px"><div class="notice notice-danger">Подходящие кандидаты найдены, но ни один не удалось подготовить. ${esc(reasons)}</div></div>`;
+    }
+    const failedNote = failed.length
+      ? `<div style="padding:0 18px 14px"><div class="notice">Не удалось подготовить: ${esc(failed.map((i) => `${i.title || i.name || i.id} — ${i.error}`).join('; '))}</div></div>`
+      : '';
+    return `${head(ok.length)}${discoveredCards(ok)}${failedNote}`;
+  }
+
+  function renderResearchResults(brief, job) {
+    const mount = document.querySelector('#disc-results');
+    if (!mount) return;
+    mount.innerHTML = researchResults(brief, job);
+    wireDiscoveredActions(mount);
+  }
+
   async function renderDiscovered() {
     const mount = document.querySelector('#disc-found');
     if (!mount) return;
@@ -378,30 +424,36 @@ export function createEngine(ui) {
       if (!S.isolated) { try { S.isolated = (await api('/api/engine/research/status')).isolatedOrigin; } catch { /* без изоляции ссылки не строим */ } }
       const { items } = await api('/api/engine/discovered');
       mount.innerHTML = `<div class="row-between" style="padding:14px 18px 0">
-          <div class="kicker muted">Найдено в источниках · новые шаблоны</div>
+          <div class="kicker muted">Ранее найденные шаблоны · архив</div>
           <span class="muted small">${items.length} шт.</span>
         </div>${discoveredCards(items)}`;
-      mount.querySelectorAll('[data-disc-compose]').forEach((b) => b.addEventListener('click', () => openCompose(b.dataset.discCompose, b.dataset.title)));
-      mount.querySelectorAll('[data-disc-open]').forEach((b) => b.addEventListener('click', () => {
-        const url = b.dataset.app ? b.dataset.url : `${S.isolated || ''}/${encodeURIComponent(b.dataset.discOpen)}/index.html`;
-        window.open(url, '_blank');
-      }));
+      wireDiscoveredActions(mount);
     } catch (err) { mount.innerHTML = `<div class="notice notice-danger">${esc(err.message)}</div>`; }
   }
 
   async function runResearch(brief) {
     const out = document.querySelector('#disc-result');
     const status = document.querySelector('#disc-status');
+    const results = document.querySelector('#disc-results');
     const btn = document.querySelector('#disc-research');
     btn.disabled = true;
     out.innerHTML = '<div class="job-line"><span class="spinner-sm"></span> агент читает задачу…</div>';
+    if (results) results.innerHTML = '';
+    status.textContent = 'идёт поиск…';
     try {
       const { jobId } = await api('/api/engine/research', { method: 'POST', body: { brief, limit: 3 } });
       const job = await pollJob(jobId, out, () => {});
-      setTimeout(renderDiscovered, 300);
-      status.textContent = job.result ? `найдено ${job.result.imported.filter((i) => !i.error).length} из ${job.result.poolSize}` : '';
+      renderResearchResults(brief, job);
+      await renderDiscovered();
+      if (job.status === 'error') status.textContent = 'поиск не удался';
+      else if (!job.result?.picks?.length) status.textContent = 'подходящих дизайнов не найдено';
+      else {
+        const ok = (job.result.imported || []).filter((i) => !i.error).length;
+        status.textContent = ok ? `найдено ${ok} из ${job.result.poolSize ?? 0}` : 'кандидаты найдены, но не подготовлены';
+      }
     } catch (err) {
       out.innerHTML = `<div class="notice notice-danger">${esc(err.message)}</div>`;
+      status.textContent = 'поиск не удался';
     } finally { btn.disabled = false; }
   }
 
@@ -423,6 +475,7 @@ export function createEngine(ui) {
         </div>
       </div>
       <div id="disc-result"></div>
+      <div id="disc-results"><p class="muted small" style="padding:14px 18px;margin:0">Результаты текущего запроса появятся здесь после поиска.</p></div>
       <div id="disc-found" style="border-top:1px solid var(--line)"></div>
       <div id="disc-approved" style="padding:14px 18px;border-top:1px solid var(--line)"></div>
     </section>`;

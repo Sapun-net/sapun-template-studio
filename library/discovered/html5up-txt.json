@@ -1,0 +1,203 @@
+{
+  "id": "html5up-txt",
+  "title": "txt",
+  "source": {
+    "label": "HTML5 UP",
+    "url": "https://html5up.net/txt",
+    "license": "CC-BY-3.0"
+  },
+  "sourceId": "html5up",
+  "reason": "Минималистичный бизнес/портфолио-шаблон с крупной типографикой и модульной сеткой, близкий к нужной эстетике.",
+  "meta": "TXT | HTML5 UP A new, fully responsive portfolio/business style website template. I've been experimenting with minimalist styles lately and this design is one of many in the works that exemplifies this new direction. Hope you enjoy it. ",
+  "importedAt": "2026-12-09T07:33:29.396Z",
+  "entry": "index.html",
+  "files": [
+    {
+      "file": "LICENSE.txt",
+      "hash": "d7b98629668e4968281c7083336bc292ae55e2ca3a5469072b9657dd2c1a634e"
+    },
+    {
+      "file": "README.txt",
+      "hash": "4f0f116c84ec21fff7d7c5ffffc628c89c0ab90b9496838f0d20ec7348718595"
+    },
+    {
+      "file": "assets/css/fontawesome-all.min.css",
+      "hash": "24926431fdf5baff0c1929f104152a0726dedf19181876f04cfbc78c98ee318f"
+    },
+    {
+      "file": "assets/css/images/highlight.png",
+      "hash": "2ba24bdee6d3886d654150c4459b7babe6ef884c3a8cd8681d8ebc9a4b632451"
+    },
+    {
+      "file": "assets/css/images/overlay.png",
+      "hash": "730703648d7313363c5ea76c8335d221de625372109bbffee1308a3e1609a6b3"
+    },
+    {
+      "file": "assets/css/main.css",
+      "hash": "a594e40c23d572b95fbd2b620856f07d34ce80bdb15ad1486ad80894c87d173b"
+    },
+    {
+      "file": "assets/js/breakpoints.min.js",
+      "hash": "309febcd6d6e0cf092201532215f03a6a9f30b30f26203272a4861d704e7cd52"
+    },
+    {
+      "file": "assets/js/browser.min.js",
+      "hash": "c4217feebdd357e8a952e0ffbaa02791e5323482b8e3d80b3f714b84b1664103"
+    },
+    {
+      "file": "assets/js/jquery.dropotron.min.js",
+      "hash": "4b0a4c1a278f32f74c140865e40671b5225fcb317ccde6a7ac568b7c1c1acbe0"
+    },
+    {
+      "file": "assets/js/jquery.min.js",
+      "hash": "ff1523fb7389539c84c65aba19260648793bb4f5e29329d2ee8804bc37a3fe6e"
+    },
+    {
+      "file": "assets/js/jquery.scrolly.min.js",
+      "hash": "8b6571ea2c3631ff50bb4b96e7f9081c6e33ebaadef9cb2ca5955d5e0b625a02"
+    },
+    {
+      "file": "assets/js/main.js",
+      "hash": "2be75c12ea7b77bfb7e0e830f8baf8e0af456233929ef0e0ee1c51127e3a15ff"
+    },
+    {
+      "file": "assets/js/util.js",
+      "hash": "c2e1e72b0de356f6ce184e3af4fa8ab6590a2581162905a27d77886b2d960e00"
+    },
+    {
+      "file": "assets/sass/libs/_breakpoints.scss",
+      "hash": "acda021bb809760083b40a54e76454bc58a56a2ec90965ea5a6820e2fb67f286"
+    },
+    {
+      "file": "assets/sass/libs/_functions.scss",
+      "hash": "fc832d9ccc89117bb05beed1e5fb328e7f909845d2220a1060375142f51b7e5d"
+    },
+    {
+      "file": "assets/sass/libs/_html-grid.scss",
+      "hash": "423fd36f530e34b329996d06b0db7c8543fc2034d0c12d479246fc0e498cc662"
+    },
+    {
+      "file": "assets/sass/libs/_mixins.scss",
+      "hash": "63a02894ddc14717b0d58982ba6220f58bf20c3b9fdfc58f70a282168cb35c85"
+    },
+    {
+      "file": "assets/sass/libs/_vars.scss",
+      "hash": "9f635eb25d31470b592167d1ef637aa650757f9645ff510926e3dfa571e9b1a0"
+    },
+    {
+      "file": "assets/sass/libs/_vendor.scss",
+      "hash": "f081f8ff029549e642a7ff5a615752e1e9032258b635abcef39f59e747d39d12"
+    },
+    {
+      "file": "assets/sass/main.scss",
+      "hash": "8c360ec2016f7739c101e067068da846aad9ce3b24459990169fdbe7a9f5dada"
+    },
+    {
+      "file": "assets/webfonts/fa-brands-400.eot",
+      "hash": "e4299464e7b012968eed63ac2db1c9509f56bca409ef9f71f2926a8c3c80b2a9"
+    },
+    {
+      "file": "assets/webfonts/fa-brands-400.svg",
+      "hash": "a3b9817780214caf01e8aec20bcdc2305a1ff34a15fae81ecd0923df9cd5cd0a"
+    },
+    {
+      "file": "assets/webfonts/fa-brands-400.ttf",
+      "hash": "cda59d6efffa685830fd95b55f64ae9cb51279cd34b2410b69f84c7ec30157d9"
+    },
+    {
+      "file": "assets/webfonts/fa-brands-400.woff",
+      "hash": "f9217f66874b0c01cd8c10b6a295dbc4f609acb6f5adc41c37da46641b57eb02"
+    },
+    {
+      "file": "assets/webfonts/fa-brands-400.woff2",
+      "hash": "8ea8791754915a898a3100e63e32978a6d1763be6df8e73a39d3a90d691cdeef"
+    },
+    {
+      "file": "assets/webfonts/fa-regular-400.eot",
+      "hash": "79d088064beb3826054fb88165416235897a856ca952fca1498b1c59b16aaa48"
+    },
+    {
+      "file": "assets/webfonts/fa-regular-400.svg",
+      "hash": "be0a084962d8066884f7fe9bd27ec16e51f5a93b72a502c92c5a24dc87eb2ebc"
+    },
+    {
+      "file": "assets/webfonts/fa-regular-400.ttf",
+      "hash": "e8711bbb871afd8e9dea60e16d30f00c7e4837bbc9807065017475b849fa2313"
+    },
+    {
+      "file": "assets/webfonts/fa-regular-400.woff",
+      "hash": "cb9e9e693192413cde2b1f21c1dc1d44b6fe7b27cc2b458e8b359d18f9ff8f4e"
+    },
+    {
+      "file": "assets/webfonts/fa-regular-400.woff2",
+      "hash": "e42a88444448ac3d60549cc7c1ff2c8a9cac721034c073d80a14a44e79730cca"
+    },
+    {
+      "file": "assets/webfonts/fa-solid-900.eot",
+      "hash": "373c04fd2418f5c77eea49d514731058f1907a94ff3b4e5d7c3e5767e8b53d8b"
+    },
+    {
+      "file": "assets/webfonts/fa-solid-900.svg",
+      "hash": "9674eb1bd5504717903837093a67668ea88f2ed006d91367d0d4b7aa1f9211fc"
+    },
+    {
+      "file": "assets/webfonts/fa-solid-900.ttf",
+      "hash": "af6397503fcefbd613976c21ad5c1e37298c18bbe07d096db03ccd3af6e05ba8"
+    },
+    {
+      "file": "assets/webfonts/fa-solid-900.woff",
+      "hash": "3f6d3488cf65374f6f676c315340b0ac2be832bd55240c809448e36ef9b96326"
+    },
+    {
+      "file": "assets/webfonts/fa-solid-900.woff2",
+      "hash": "9834b82ad26e2a37583d22676a12dd2eb0fe7c80356a2114d0db1aa8b3899537"
+    },
+    {
+      "file": "images/banner.jpg",
+      "hash": "49ca084458d82f9a1c6a9e5fb1152f077c3e5d509bb2120a9133588fc5f1e6d3"
+    },
+    {
+      "file": "images/pic01.jpg",
+      "hash": "44e49cba1d58281cf45b5a8729068609c297232fda53f2a9e26405651714b69f"
+    },
+    {
+      "file": "images/pic02.jpg",
+      "hash": "14ffe404eb1b1f0af641f7595ee19af67ceebabf1a05af5f616c99b06f2671ff"
+    },
+    {
+      "file": "images/pic03.jpg",
+      "hash": "178236894cfb776f98a5ca6839bfb8c961aaddfe78d7e37549cddbba595fddba"
+    },
+    {
+      "file": "images/pic04.jpg",
+      "hash": "401bd38e48a459b9bc2e91abff51975113467e8809ef422c5301732154268ccf"
+    },
+    {
+      "file": "images/pic05.jpg",
+      "hash": "4f77ff979b0607a9d25c7ed92c7af33b150dd4196dadb9f82241e3966b698aaa"
+    },
+    {
+      "file": "index.html",
+      "hash": "20bc1cdd2e9411c9f708e3cd2c13d950051739e49b2ed053b8689ecb02f17304"
+    },
+    {
+      "file": "left-sidebar.html",
+      "hash": "2005e2325c65bb1faf1ee09bb66c65e7181f171bb27eff999f90713c820969e6"
+    },
+    {
+      "file": "no-sidebar.html",
+      "hash": "3212c41aa4b4a5719910dead1ff3c46281adde1e3743ef72d8eaab0498ce6628"
+    },
+    {
+      "file": "right-sidebar.html",
+      "hash": "1bfed143ede3fe415a483dcec2471f1ba509549b86f0c4f35a7dc1048d4f1cb5"
+    }
+  ],
+  "fileCount": 45,
+  "bundleHash": "9475759691d7b3eca054188aac16fc012380a2377fa88e7ef7c5ec23362c1e6d",
+  "licenseSnippet": "Creative Commons Attribution 3.0 Unported\r\nhttp://creativecommons.org/licenses/by/3.0/\r\n\r\nLicense\r\n\r\nTHE WORK (AS DEFINED BELOW) IS PROVIDED UNDER THE TERMS OF THIS CREATIVE COMMONS PUBLIC LICENSE (\"CCPL\" OR \"LICENSE\"). THE WORK IS PROTECTED BY COPYRIGHT AND/OR OTHER APPLICABLE LAW. ANY USE OF THE WORK OTHER THAN AS AUTHORIZED UNDER THIS LICENSE OR COPYRIGHT LAW IS PROHIBITED.\r\n\r\nBY EXERCISING ANY",
+  "shots": {
+    "desktop": "/media/discovered/html5up-txt-1440.png",
+    "mobile": "/media/discovered/html5up-txt-390.png"
+  }
+}
